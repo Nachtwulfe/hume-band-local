@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0e1116">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="HumeBand">
+<link rel="manifest" href="/manifest.json">
+<link rel="apple-touch-icon" href="/icon.png">
+<title>Hume Band — local</title>
+<style>
+  :root { color-scheme: dark; }
+  body { font-family: system-ui, sans-serif; background:#0e1116; color:#e6e9ef; margin:0; padding:16px; }
+  h1 { font-size:16px; font-weight:600; margin:18px 0 8px; }
+  .cards { display:grid; grid-template-columns:repeat(auto-fill,minmax(140px,1fr)); gap:10px; }
+  .card { background:#171c24; border:1px solid #232a35; border-radius:12px; padding:12px; }
+  .card .v { font-size:24px; font-weight:700; } .card .l { font-size:12px; color:#8b93a3; }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  td,th { padding:6px 8px; border-bottom:1px solid #232a35; text-align:left; }
+  .bar { height:8px; background:#2563eb; border-radius:4px; min-width:2px; }
+  a { color:#7aa2f7; }
+</style>
+</head>
+<body>
+<h1>Hume Band — local dashboard</h1>
+<div class="cards" id="cards"><div class="card"><div class="v">…</div><div class="l">loading</div></div></div>
+<h1>Last nights</h1><div id="sleep"></div>
+<h1>Last 7 days</h1><div id="week"></div>
+<p style="color:#8b93a3;font-size:12px">
+All data lives in SQLite on the host machine. Nothing is uploaded anywhere.
+<a href="/band">Direct band connection (Web Bluetooth, Android Chrome)</a>
+</p>
+<script>
+const $ = id => document.getElementById(id);
+const j = async u => (await fetch(u)).json();
+function card(v,l){ return `<div class="card"><div class="v">${v}</div><div class="l">${l}</div></div>`; }
+async function load(){
+  try {
+    const [sum, days, sleep, hrv] = await Promise.all([j('/api/summary'), j('/api/days?n=7'), j('/api/sleep?n=5'), j('/api/hrv?days=30')]);
+    const today = days[days.length-1] || {};
+    // live reading wins only when the history has none; timestamps are not comparable (UTC vs band clock)
+    const bp = sum.bp_latest || sum.bp_live, bpSrc = sum.bp_latest ? 'latest' : 'live';
+    const hr = today.hr_mean ? `${today.hr_mean} <span style="font-size:13px;color:#8b93a3">(${today.hr_min}–${today.hr_max})</span>` : '—';
+    $('cards').innerHTML = [
+      card(sum.battery != null ? sum.battery+'%' : '—', 'band battery'),
+      card(today.steps ?? '—', 'steps today'),
+      card(hr, 'avg HR today'),
+      card(bp ? `${bp.sys}/${bp.dia}` : '—', bp ? `BP ${bpSrc} · ${String(bp.t).slice(5,16).replace('T',' ')} · estimate` : 'blood pressure · no data'),
+      card(today.bp_n ? `${today.bp_sys_mean}/${today.bp_dia_mean} <span style="font-size:13px;color:#8b93a3">(${today.bp_sys_min}–${today.bp_sys_max} / ${today.bp_dia_min}–${today.bp_dia_max})</span>` : '—', 'avg BP today'),
+      card(today.hrv_mean ?? '—', 'HRV today'),
+      card(hrv.mean ? hrv.mean+' ±'+hrv.sd : '—', 'HRV 30d baseline'),
+      card(today.sleep ? today.sleep.total_min+' min' : '—', 'sleep last night'),
+    ].join('');
+    $('sleep').innerHTML = sleep.length ? '<table>'+sleep.map(n=>
+      `<tr><td>${n.date}</td><td>${n.total_min} min</td><td>deep ${n.deep_min} · light ${n.light_min} · REM ${n.rem_min} · awake ${n.awake_min}</td><td>${n.efficiency??'—'}%</td></tr>`).join('')+'</table>' : '<p style="color:#8b93a3">no sleep data yet</p>';
+    $('week').innerHTML = '<table><tr><th>day</th><th>steps</th><th>avg HR</th><th>avg BP</th><th>HRV</th><th>sleep</th><th></th></tr>'+
+      days.map(d=>{ const w = d.hr_mean? Math.min(100, d.hr_mean):0;
+        return `<tr><td>${d.date}</td><td>${d.steps??'—'}</td><td>${d.hr_mean??'—'}</td><td>${d.bp_n?d.bp_sys_mean+'/'+d.bp_dia_mean:'—'}</td><td>${d.hrv_mean??'—'}</td><td>${d.sleep?d.sleep.total_min:'—'}</td><td style="width:30%"><div class="bar" style="width:${w}%"></div></td></tr>`;}).join('')+'</table>';
+  } catch(e){ $('cards').innerHTML = card('offline', String(e)); }
+}
+load();
+setInterval(load, 15000); // live dashboard: re-polls every 15s
+</script>
+</body>
+</html>

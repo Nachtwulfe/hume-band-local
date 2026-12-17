@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hume Band — local</title>
+<style>
+  :root { color-scheme: dark; }
+  body { font-family: system-ui, sans-serif; background:#0e1116; color:#e6e9ef; margin:0; padding:16px; }
+  h1 { font-size:18px; font-weight:600; }
+  .cards { display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:10px; margin:12px 0; }
+  .card { background:#171c24; border:1px solid #232a35; border-radius:12px; padding:12px; }
+  .card .v { font-size:26px; font-weight:700; } .card .l { font-size:12px; color:#8b93a3; }
+  button { background:#2563eb; color:#fff; border:0; border-radius:10px; padding:10px 16px; font-size:15px; }
+  button:disabled { background:#333; }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  td,th { padding:6px 8px; border-bottom:1px solid #232a35; text-align:left; }
+  #log { font-family:ui-monospace,monospace; font-size:12px; color:#8b93a3; white-space:pre-wrap; max-height:30vh; overflow:auto; }
+  .bar { height:8px; background:#2563eb; border-radius:4px; }
+</style>
+</head>
+<body>
+<h1>Hume Band — local dashboard <span id="status" style="font-size:13px;color:#8b93a3"></span></h1>
+<button id="connect">Connect to band</button>
+<div class="cards" id="cards"></div>
+<h1 style="font-size:15px">Last 7 days</h1>
+<div id="week"></div>
+<h1 style="font-size:15px">Log</h1>
+<div id="log"></div>
+<script>
+const SVC = 0xFFF0, CHR_W = 0xFFF6, CHR_N = 0xFFF7;
+let db;
+const $ = id => document.getElementById(id);
+function log(m){ const el=$('log'); el.textContent = m + "\n" + el.textContent; }
+function checksum(f){ let s=0; for(let i=0;i<15;i++) s=(s+f[i])&0xff; f[15]=s; return f; }
+function frame(op, ...args){ const f=new Uint8Array(16); f[0]=op; args.forEach((a,i)=>f[i+1]=a&0xff); return checksum(f); }
+
+// ---- local storage (everything stays on this device) ----
+function openDB(){ return new Promise((res,rej)=>{
+  const r = indexedDB.open('hume',1);
+  r.onupgradeneeded = e => { e.target.result.createObjectStore('readings',{autoIncrement:true}); };
+  r.onsuccess = e => res(e.target.result); r.onerror = e => rej(e.target.error);
+});}
+function put(store, val){ return new Promise(res=>{ const tx=db.transaction(store,'readwrite'); tx.objectStore(store).add(val); tx.oncomplete=res; }); }
+function all(store){ return new Promise(res=>{ const tx=db.transaction(store,'readonly'); const rq=tx.objectStore(store).getAll(); rq.onsuccess=()=>res(rq.result); }); }
+
+// ---- protocol (16-byte frames, fff0/fff6/fff7 — see PROTOCOL.md) ----
+let notifyHandler = null;
+async function connect(){
+  if(!navigator.bluetooth){ log("Web Bluetooth not available in this browser. Use Chrome on Android."); return; }
+  $('connect').disabled = true; $('status').textContent = "scanning…";
+  try {
+    const device = await navigator.bluetooth.requestDevice({
+      filters: [{ namePrefix: 'Hume' }, { services:[SVC] }],
+      optionalServices: [SVC]
+    });
+    $('status').textContent = "connecting…";
+    const server = await device.gatt.connect();
+    const svc = await server.getPrimaryService(SVC);
+    const chw = await svc.getCharacteristic(CHR_W);
+    const chn = await svc.getCharacteristic(CHR_N);
+    await chn.startNotifications();
+    chn.addEventListener('characteristicvaluechanged', e => onNotify(new Uint8Array(e.target.value.buffer)));
+    log("connected: " + (device.name||device.id));
+    $('status').textContent = "connected";
+    device.addEventListener('gattserverdisconnected', ()=>{ $('status').textContent="disconnected"; $('connect').disabled=false; });
+    await pullHistory(chw, 0x2B, 'auto');
+    await pullHistory(chw, 0x51, 'total');
+    await pullHistory(chw, 0x53, 'sleep');
+    await pullHistory(chw, 0x55, 'hr');
+    await pullHistory(chw, 0x56, 'hrv');
+    await pullHistory(chw, 0x66, 'spo2');
+    await pullHistory(chw, 0x65, 'temp');
+    log("history pulled");
+    await startLive(chw);
+    render();
+  } catch(e){ log("error: "+e.message); $('connect').disabled=false; $('status').textContent=""; }
+}
+
+async function pullHistory(chw, op, kind){
+  // mode 0 = start; the band streams notifications, we collect until <op> FF terminator
+  const f = frame(op, 0,0,0,0,0,0,0,0,0,0,0,0,0,0); // all-zero date = everything
+  const done = new Promise(res=>{ window['_done_'+kind]=res; });
+  pendingPulls[kind] = {chw, f, buf:[], last: Date.now()};
+  await chw.writeValue(f);
+  await Promise.race([done, sleep(20000)]);
+  const p = pendingPulls[kind]; delete pendingPulls[kind];
+  log(kind+": "+p.buf.length+" packets");
+  for (const pkt of p.buf) await storePacket(kind, pkt);
+}
+const pendingPulls = {};
+const sleep = ms => new Promise(r=>setTimeout(r,ms));
+
+let lastNotify = 0;
+function onNotify(pkt){
+  lastNotify = Date.now();
+  if (pkt[1] === 0xff) { // rejection or end-of-data marker
+    const kind = OPKIND[pkt[0]];
+    if (kind && pendingPulls[kind] && pkt.length <= 2) { window['_done_'+kind](); return; }
+  }
+  const kind = OPKIND[pkt[0]];
+  if (kind && pendingPulls[kind]) { pendingPulls[kind].buf.push(pkt); }
+  if (pkt[0] === 0x28 && pkt.length >= 10) onLive(pkt);
+}
+const OPKIND = {0x2b:'auto',0x51:'total',0x53:'sleep',0x55:'hr',0x56:'hrv',0x66:'spo2',0x65:'temp'};
+
+async function startLive(chw){ await chw.writeValue(frame(0x28, 1, 1, 0, 0)); log("live measurement started"); }
+
+// ---- decoding (mirrors PROTOCOL.md) ----
+function unbcd(b){ return ((b>>4)&15)*10 + (b&15); }
+function tsFrom(rec, off){ const p=[...rec.slice(off,off+6)].map(b=>String(unbcd(b)).padStart(2,'0')); return `20${p[0]}-${p[1]}-${p[2]}T${p[3]}:${p[4]}:${p[5]}`; }
+function u16(rec,off){ return rec[off] | (rec[off+1]<<8); }
+
+async function storePacket(kind, pkt){
+  const rows = [];
+  if (kind==='hr') { for(let i=0;i<pkt.length/10;i++){ const r=pkt.slice(i*10,(i+1)*10); if(r.length>=10) rows.push({t:tsFrom(r,3), bpm:r[9]}); } }
+  else if (kind==='hrv') { for(let i=0;i<pkt.length/15;i++){ const r=pkt.slice(i*15,(i+1)*15); if(r.length>=15) rows.push({t:tsFrom(r,3), hrv:r[9], stress:r[12], hr:r[11], sys:r[13], dia:r[14]}); } }
+  else if (kind==='spo2') { for(let i=0;i<pkt.length/10;i++){ const r=pkt.slice(i*10,(i+1)*10); if(r.length>=10) rows.push({t:tsFrom(r,3), pct:r[9]}); } }
+  else if (kind==='temp') { for(let i=0;i<pkt.length/11;i++){ const r=pkt.slice(i*10,(i+1)*10+1); } }
+  for (const row of rows) await put('readings', {kind, ...row, got:Date.now()});
+}
+
+let liveBuf = [];
+function onLive(pkt){
+  liveBuf.push({t:Date.now(), hr:pkt[2], spo2:pkt[3], hrv:pkt[4], sys:pkt[6], dia:pkt[7], temp:u16(pkt,8)/10});
+  if (liveBuf.length>600) liveBuf.shift();
+  renderLive();
+}
+
+async function render(){
+  const allRows = await all('readings');
+  const days = {};
+  for (const r of allRows) { const d=(r.t||'').slice(0,10); if(d) (days[d] ||= []).push(r); }
+  renderCards(days); renderWeek(days);
+}
+function renderCards(days){
+  const today = new Date().toISOString().slice(0,10);
+  const rows = days[today]||[];
+  const hr = rows.filter(r=>r.kind==='hr').map(r=>r.bpm);
+  const hrv = rows.filter(r=>r.kind==='hrv').map(r=>r.hrv);
+  // blood pressure: the band's own cuffless estimate, carried in the hourly HRV record (zeros = none sent)
+  const bpAll = Object.values(days).flat().filter(hasBP).sort((a,b)=>a.t<b.t?-1:1);
+  const bpLast = bpAll[bpAll.length-1];
+  const bpDay = bpLast ? bpAll.filter(r=>r.t.slice(0,10)===bpLast.t.slice(0,10)) : [];
+  const cards = [
+    ['BP latest'+(bpLast? ' · '+bpLast.t.slice(5,16).replace('T',' ')+' · estimate':''), bpLast? bpLast.sys+'/'+bpLast.dia : '—'],
+    ['BP avg'+(bpLast? ' · '+bpLast.t.slice(5,10)+' · '+bpDay.length+' readings':''), bpDay.length? bpAvg(bpDay) : '—'],
+    ['HR today', hr.length? Math.round(hr.reduce((a,b)=>a+b,0)/hr.length)+' bpm avg ('+Math.min(...hr)+'–'+Math.max(...hr)+')':'—'],
+    ['HRV today', hrv.length? Math.round(hrV(hrv))+' ms avg':'—'],
+    ['Readings stored', rows.length],
+  ];
+  $('cards').innerHTML = cards.map(([l,v])=>`<div class="card"><div class="v">${v}</div><div class="l">${l}</div></div>`).join('');
+}
+const hrV = a => a.reduce((x,y)=>x+y,0)/a.length;
+const hasBP = r => r.kind==='hrv' && r.sys>0 && r.dia>0;
+const bpAvg = a => Math.round(hrV(a.map(r=>r.sys)))+'/'+Math.round(hrV(a.map(r=>r.dia)));
+function renderWeek(days){
+  const html = Object.keys(days).sort().slice(-7).map(d=>{
+    const rows=days[d]; const hr=rows.filter(r=>r.kind==='hr');
+    const n=hr.length? Math.round(hrV(hr.map(r=>r.bpm))) : 0;
+    const w = n? Math.min(100, n) : 0;
+    const bp=rows.filter(hasBP);
+    return `<tr><td>${d}</td><td>${hr.length} samples</td><td>${n||'—'} bpm</td><td>${bp.length? bpAvg(bp) : '—'}</td><td style="width:40%"><div class="bar" style="width:${w}%"></div></td></tr>`;
+  }).join('');
+  $('week').innerHTML = `<table><tr><th>day</th><th>HR samples</th><th>avg HR</th><th>avg BP</th><th></th></tr>${html}</table>`;
+}
+function renderLive(){
+  if (!liveBuf.length) return;
+  const last = liveBuf[liveBuf.length-1];
+  const el = $('cards');
+  let c = el.querySelector('.live');
+  if (!c) { c=document.createElement('div'); c.className='live'; el.appendChild(c); }
+  c.innerHTML = `<div class="card"><div class="v">${last.hr||'—'} bpm</div><div class="l">live · BP ${last.sys&&last.dia? last.sys+'/'+last.dia : '—'} · HRV ${last.hrv||'—'} · SpO2 ${last.spo2||'—'} · ${last.temp}°C</div></div>`;
+}
+$('connect').addEventListener('click', async ()=>{ db = await openDB(); await connect(); });
+</script>
+</body>
+</html>

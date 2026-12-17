@@ -1,0 +1,217 @@
+import SwiftUI
+import HumeCore
+
+struct SettingsView: View {
+    @EnvironmentObject var app: AppModel
+    @State private var eraseConfirm = false
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                header
+                modeCard
+                directCard
+                collectorCard
+                logCard
+                demoCard
+                dataCard
+                aboutCard
+                footer
+            }
+            .padding(16)
+        }
+        .background(Theme.bg.ignoresSafeArea())
+        .navigationTitle("Settings")
+        .navigationBarTitleDisplayMode(.inline)
+        .alert("Erase local data?", isPresented: $eraseConfirm) {
+            Button("Erase", role: .destructive) {
+                app.store.clear()
+                app.refresh()
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This removes the local history and live samples on this phone. It does not touch the collector archive.")
+        }
+    }
+
+    private var header: some View {
+        HStack(alignment: .center) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Settings").font(.system(size: 28, weight: .bold, design: .rounded))
+                Text("Ownership, connection, and local data").font(Theme.ui(11)).foregroundStyle(Theme.mute)
+            }
+            Spacer()
+            StatusPill(text: app.isConnected ? "Connected" : "Offline",
+                       color: app.isConnected ? Theme.green : Theme.mute)
+        }
+    }
+
+    private var modeCard: some View {
+        Card {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Connection mode").font(Theme.ui(16, .semibold)).foregroundStyle(Theme.text)
+                Picker("Mode", selection: Binding(get: { app.mode }, set: { app.setMode($0) })) {
+                    ForEach(AppModel.Mode.allCases) { mode in
+                        Text(mode.rawValue).tag(mode)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+
+                Text(modeDescription).font(Theme.ui(11)).foregroundStyle(Theme.mute)
+                HStack {
+                    Text(app.statusText).font(Theme.ui(11)).foregroundStyle(Theme.text)
+                    Spacer()
+                    if app.isSyncing {
+                        ProgressView().scaleEffect(0.8)
+                    }
+                }
+                if !app.statusDetail.isEmpty {
+                    Text(app.statusDetail).font(Theme.ui(10)).foregroundStyle(Theme.amber)
+                }
+            }
+        }
+    }
+
+    private var modeDescription: String {
+        switch app.mode {
+        case .auto: return "Auto tries direct BLE first; if no band is found and a collector is configured, it tries the collector. The last connected central owns the band."
+        case .direct: return "The phone connects directly to the band. Use this when the band and phone are together."
+        case .remote: return "The home collector owns the band and streams it to this phone. Use this when they are apart."
+        }
+    }
+
+    private var logCard: some View {
+        Card {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Connection log").font(Theme.ui(16, .semibold)).foregroundStyle(Theme.text)
+                Text("Recent BLE/collector events. Copy this if you're asking for help.")
+                    .font(Theme.ui(11)).foregroundStyle(Theme.mute)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 2) {
+                        ForEach(Array(app.logLines.prefix(60).enumerated()), id: \.offset) { _, line in
+                            Text(line).font(Theme.mono(10)).foregroundStyle(Theme.mute)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(height: 180)
+                HStack {
+                    SecondaryButton(title: "Copy log") { app.copyLog() }
+                    Spacer()
+                    Button("Forget saved band") { app.forgetBand() }
+                        .font(Theme.ui(12))
+                        .foregroundStyle(Theme.amber)
+                }
+            }
+        }
+    }
+
+    private var directCard: some View {
+        Card {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Direct BLE").font(Theme.ui(16, .semibold)).foregroundStyle(Theme.text)
+                Text("Only one app or collector can hold the band at a time.").font(Theme.ui(11)).foregroundStyle(Theme.mute)
+                HStack {
+                    PrimaryButton(title: "Scan for band") { app.startDirectScan() }
+                    SecondaryButton(title: "Disconnect") { app.disconnect() }
+                }
+                if app.found.isEmpty {
+                    Text("No band shown. Make sure the band is awake and not connected to another app.")
+                        .font(Theme.ui(10)).foregroundStyle(Theme.mute)
+                } else {
+                    ForEach(app.found) { device in
+                        Button { app.connect(to: device) } label: {
+                            HStack {
+                                Text(device.name).foregroundStyle(Theme.text)
+                                Spacer()
+                                Text("\(device.rssi) dBm").font(Theme.mono(10)).foregroundStyle(Theme.mute)
+                            }
+                            .padding(9)
+                            .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                Toggle("Pause/resume live is on Today", isOn: .constant(true))
+                    .disabled(true)
+                    .foregroundStyle(Theme.mute)
+            }
+        }
+    }
+
+    private var collectorCard: some View {
+        Card {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("HumeBridge collector").font(Theme.ui(16, .semibold)).foregroundStyle(Theme.text)
+                Text("Use the HTTPS URL printed by ~/hume-local/install-bridge.sh (port 8443 over Tailscale) and the token from ~/.hume-bridge-token.")
+                    .font(Theme.ui(11)).foregroundStyle(Theme.mute)
+                TextField("Collector URL", text: $app.collectorURL)
+                    .textFieldStyle(.roundedBorder)
+                    .keyboardType(.URL)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                SecureField("Bearer token", text: $app.collectorToken)
+                    .textFieldStyle(.roundedBorder)
+                HStack {
+                    PrimaryButton(title: "Connect collector") { app.connectRemote() }
+                    SecondaryButton(title: "Disconnect") { app.disconnect() }
+                }
+                Text("The collector holds the band. If direct BLE also connects, one of them will be disconnected; the app shows which central is active.")
+                    .font(Theme.ui(10)).foregroundStyle(Theme.mute)
+            }
+        }
+    }
+
+    private var demoCard: some View {
+        Card {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Demo mode").font(Theme.ui(16, .semibold)).foregroundStyle(Theme.text)
+                Text("Load synthetic live data and 14 days of history to explore every screen without the band. Demo is clearly labeled.")
+                    .font(Theme.ui(11)).foregroundStyle(Theme.mute)
+                PrimaryButton(title: app.demo ? "Stop demo" : "Load demo data") {
+                    if app.demo { app.stopDemo() } else { app.startDemo() }
+                }
+            }
+        }
+    }
+
+    private var dataCard: some View {
+        Card {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Local data").font(Theme.ui(16, .semibold)).foregroundStyle(Theme.text)
+                Text("\(app.records.count) history records · \(app.store.live.count) live samples")
+                    .font(Theme.mono(10)).foregroundStyle(Theme.mute)
+                if let url = app.exportCSVURL() {
+                    ShareLink(item: url) {
+                        Label("Share CSV", systemImage: "square.and.arrow.up")
+                            .font(Theme.ui(12, .semibold))
+                            .foregroundStyle(Theme.bg)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 10)
+                            .background(Theme.cyan, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    }
+                }
+                Button("Erase local data", role: .destructive) { eraseConfirm = true }
+                    .font(Theme.ui(12)).foregroundStyle(Theme.bad)
+            }
+        }
+    }
+
+    private var aboutCard: some View {
+        Card {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("About").font(Theme.ui(16, .semibold)).foregroundStyle(Theme.text)
+                Text("Hume is a local app for the J2208/Hume Band. It reads the band's documented BLE protocol, stores data on the phone, and can use a home collector for remote access.")
+                    .font(Theme.ui(11)).foregroundStyle(Theme.mute)
+                Text("Limitations: live data is derived at ~2 Hz; raw PPG/ECG are not implemented on V2 firmware; band history is roughly 4-5 days; blood pressure is a cuffless optical estimate, not a cuff measurement; none of this is medical advice.")
+                    .font(Theme.ui(10)).foregroundStyle(Theme.mute)
+            }
+        }
+    }
+
+    private var footer: some View {
+        Text("Hume is not affiliated with Hume or any band manufacturer. Use your own hardware and data responsibly.")
+            .font(Theme.ui(10)).foregroundStyle(Theme.mute)
+    }
+}

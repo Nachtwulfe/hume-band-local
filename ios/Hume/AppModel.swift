@@ -1,0 +1,367 @@
+import Foundation
+import SwiftUI
+import UIKit
+import HumeCore
+
+@MainActor
+final class AppModel: ObservableObject {
+    enum Mode: String, CaseIterable, Identifiable {
+        case auto = "Auto", direct = "Direct BLE", remote = "Collector"
+        var id: String { rawValue }
+    }
+
+    @Published var live: LiveMeasurement?
+    @Published var liveSource: String = "—"
+    @Published var lastLiveDate: Date?
+    @Published var statusText: String = "Band not connected"
+    @Published var statusDetail: String = ""
+    @Published var isConnected = false
+    @Published var isLive = false
+    @Published var isSyncing = false
+    @Published var syncLabel = ""
+    @Published var found: [BLEDevice] = []
+    @Published var nearby: [BLEDevice] = []
+    @Published var logLines: [String] = []
+    @Published var isScanning = false
+    @Published var isManuallyDisconnected = false
+    @Published var mode: Mode = .auto
+    // Leave empty unless you run the optional Mac collector; set your bridge URL/token in Settings.
+    @Published var collectorURL = ""
+    @Published var collectorToken = ""
+    @Published var demo = false
+    @Published var records: [HistoryRecord] = []
+    @Published var daily: DailySummary?
+    @Published var recovery: RecoveryScore?
+    @Published var nights: [SleepNight] = []
+    @Published var selectedDay: String = HumeDate.string(Date())
+    @Published var alert: String?
+
+    let store: HumeStore
+    let ble: HumeBLE
+    let bridge: HumeBridgeClient
+
+    private var lastLiveSave = Date.distantPast
+    private var demoTask: Task<Void, Never>?
+    private var refreshTask: Task<Void, Never>?
+    private var lastRefresh = Date.distantPast
+    private var offWristSince: Date?
+
+    init() {
+        NSSetUncaughtExceptionHandler { exception in
+            let text = """
+            HUME CRASH
+            name: \(exception.name.rawValue)
+            reason: \(exception.reason ?? "nil")
+            userInfo: \(String(describing: exception.userInfo ?? [:]))
+            """
+            let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
+            try? text.write(to: url.appendingPathComponent("hume-crash.txt"), atomically: true, encoding: .utf8)
+            NSLog("HUME CRASH:\n%@", text)
+        }
+        let store = HumeStore()
+        let ble = HumeBLE()
+        let bridge = HumeBridgeClient()
+        self.store = store
+        self.ble = ble
+        self.bridge = bridge
+
+        ble.autoScanEnabled = (mode != .remote)
+        ble.onNearby = { [weak self] devices in self?.nearby = devices }
+        ble.onLog = { [weak self] lines in self?.logLines = lines }
+        ble.onScanState = { [weak self] scanning in
+            self?.isScanning = scanning
+            guard let self, !scanning, self.mode == .auto,
+                  !self.isManuallyDisconnected, !self.isConnected, self.found.isEmpty else { return }
+            self.maybeFallbackToCollector()
+        }
+
+        ble.onLive = { [weak self] measurement in self?.applyLive(measurement, source: "Band") }
+        ble.onStatus = { [weak self] text, connected in
+            self?.statusText = text
+            self?.isConnected = connected
+        }
+        ble.onFound = { [weak self] devices in self?.found = devices }
+        ble.onSync = { [weak self] label, syncing in
+            self?.syncLabel = label
+            self?.isSyncing = syncing
+        }
+        ble.onHistory = { [weak self] records, complete in
+            guard let self else { return }
+            Task {
+                let added = self.store.addHistory(records)
+                if added > 0 || complete { self.refresh() }
+            }
+        }
+
+        bridge.onLive = { [weak self] measurement in self?.applyLive(measurement, source: "Collector") }
+        bridge.onStatus = { [weak self] state in
+            self?.statusText = "Collector: \(state)"
+            self?.isConnected = state == "connected" || state == "starting"
+            if state == "no-band" {
+                self?.statusDetail = "The collector isn't holding the band. Make sure it's powered on, at home, and not connected to another phone/app."
+            }
+        }
+        bridge.onError = { [weak self] message in
+            self?.statusDetail = message
+        }
+
+        refresh()
+    }
+
+    // MARK: - Connection
+
+    func startDirectScan() {
+        demo = false
+        stopDemo()
+        mode = .direct
+        isManuallyDisconnected = false
+        ble.autoScanEnabled = true
+        ble.prepareForDirectUse()
+        ble.scan()
+    }
+
+    func startAuto() {
+        guard mode == .auto else { return }
+        isManuallyDisconnected = false
+        ble.autoScanEnabled = true
+        ble.prepareForDirectUse()
+        if !isConnected && !isScanning { ble.scan() }
+    }
+
+    func setMode(_ mode: Mode) {
+        self.mode = mode
+        switch mode {
+        case .auto:
+            ble.autoScanEnabled = true
+            if !isConnected && !isScanning { ble.scan() }
+        case .direct:
+            startDirectScan()
+        case .remote:
+            ble.autoScanEnabled = false
+            guard !collectorURL.isEmpty, !collectorToken.isEmpty else {
+                statusText = "Collector not configured"
+                statusDetail = "Enter the collector URL and token."
+                return
+            }
+            connectRemote()
+        }
+    }
+
+    private func maybeFallbackToCollector() {
+        guard mode == .auto, !isConnected, found.isEmpty,
+              !collectorURL.isEmpty, !collectorToken.isEmpty else { return }
+        statusText = "No band found locally; trying collector…"
+        connectRemote()
+    }
+
+    func connectFirstFound() {
+        guard let device = found.first else {
+            statusText = "No band found"
+            return
+        }
+        connect(to: device)
+    }
+
+    func connectRemote() {
+        guard !collectorURL.isEmpty, URL(string: collectorURL) != nil, !collectorToken.isEmpty else {
+            statusDetail = "Enter a collector URL and token."
+            return
+        }
+        demo = false
+        stopDemo()
+        mode = .remote
+        isManuallyDisconnected = false
+        ble.autoScanEnabled = false
+        ble.disconnect()
+        bridge.connect(urlString: collectorURL, token: collectorToken)
+        statusText = "Connecting to collector…"
+        Task { await refreshRemoteRecords() }
+        startRemoteRefresh()
+    }
+
+    func disconnect() {
+        isManuallyDisconnected = true
+        ble.disconnect()
+        bridge.disconnect()
+        isLive = false
+        isConnected = false
+        statusText = "Disconnected"
+        statusDetail = ""
+    }
+
+    func connect(to device: BLEDevice) {
+        isManuallyDisconnected = false
+        ble.connect(to: device)
+    }
+
+    func forgetBand() {
+        ble.forgetRememberedDevice()
+        found.removeAll()
+        nearby.removeAll()
+        statusText = "Forgot saved band"
+        statusDetail = "Tap Scan for band to look again."
+    }
+
+    func copyLog() {
+        UIPasteboard.general.string = logLines.joined(separator: "\n")
+    }
+
+    func syncHistory() async {
+        if mode == .remote {
+            await refreshRemoteRecords()
+        } else if ble.rememberedUUID != nil || !found.isEmpty {
+            await ble.pullAllHistory()
+        }
+    }
+
+    func toggleLive() {
+        guard mode != .remote else { return }
+        if ble.isLive {
+            ble.stopLive()
+            isLive = false
+        } else {
+            ble.startLive()
+            isLive = true
+        }
+    }
+
+    // MARK: - Data
+
+    private func applyLive(_ measurement: LiveMeasurement, source: String) {
+        live = measurement
+        liveSource = source
+        lastLiveDate = Date()
+        isLive = true
+        if !demo {
+            if Date().timeIntervalSince(lastLiveSave) >= 5 {
+                store.addLive(measurement, source: source)
+                lastLiveSave = Date()
+                if HumeDate.string(Date()) == selectedDay {
+                    refreshDailyOnly()
+                }
+            }
+        }
+        checkAlert(measurement)
+    }
+
+    private func refreshDailyOnly() {
+        let dayRecords = store.records(forDay: selectedDay)
+        daily = HistoryMetrics.daily(dayRecords, day: selectedDay)
+    }
+
+    private func checkAlert(_ measurement: LiveMeasurement) {
+        if measurement.spo2 > 0, measurement.spo2 < 90 {
+            alert = "SpO2 \(measurement.spo2)% — low. Check the band and your position."
+            return
+        }
+        if measurement.heartRate > 120 {
+            alert = "Heart rate \(measurement.heartRate) bpm — high for resting. Move, then re-check."
+            return
+        }
+        if measurement.isOffWrist {
+            if offWristSince == nil { offWristSince = Date() }
+            if Date().timeIntervalSince(offWristSince!) > 120 {
+                alert = "No band contact detected for over 2 minutes."
+            }
+        } else {
+            offWristSince = nil
+        }
+    }
+
+    func clearAlert() {
+        alert = nil
+        offWristSince = nil
+    }
+
+    func refresh() {
+        let all = store.allRecords()
+        records = all
+        let dayRecords = store.records(forDay: selectedDay)
+        daily = HistoryMetrics.daily(dayRecords, day: selectedDay)
+        recovery = HistoryMetrics.recovery(all, day: selectedDay)
+        nights = Array(HistoryMetrics.sleepNights(all).prefix(14))
+    }
+
+    private func refreshRemoteRecords() async {
+        do {
+            let remote = try await bridge.fetchRecords(days: 14)
+            let records = remote.compactMap { $0.asHistoryRecord() }
+            let added = store.addHistory(records)
+            if added > 0 { refresh() }
+            statusDetail = added > 0 ? "Archived \(added) remote records." : ""
+        } catch {
+            statusDetail = "Could not fetch remote history: \(error.localizedDescription)"
+        }
+    }
+
+    private func startRemoteRefresh() {
+        refreshTask?.cancel()
+        refreshTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 60_000_000_000)
+                guard let self, self.mode == .remote else { return }
+                await self.refreshRemoteRecords()
+            }
+        }
+    }
+
+    // MARK: - Demo
+
+    func startDemo() {
+        demo = true
+        mode = .direct
+        ble.disconnect()
+        bridge.disconnect()
+        var records: [HistoryRecord] = []
+        for kind in HistoryKind.allCases {
+            records.append(contentsOf: DemoFeed.records(opcode: kind.opcode, days: 14))
+        }
+        store.addHistory(records)
+        refresh()
+        demoTask?.cancel()
+        demoTask = Task { [weak self] in
+            let readings = DemoFeed.liveReadings(count: 120)
+            var index = 0
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 500_000_000)
+                guard let self else { return }
+                self.applyLive(readings[index % readings.count], source: "Demo")
+                index += 1
+            }
+        }
+    }
+
+    func stopDemo() {
+        demo = false
+        demoTask?.cancel()
+        demoTask = nil
+        refresh()
+    }
+
+    // MARK: - Export
+
+    func exportCSVURL() -> URL? {
+        let rows = store.allRecords()
+        let head = "kind,timestamp,steps,exercise_seconds,distance_km,calories_kcal,goal,active_minutes,value,hrv,vascular_age,heart_rate,stress,bp_sys,bp_dia,stage_count,stages"
+        var lines = [head]
+        for row in rows {
+            let stages = row.stages?.map(String.init).joined(separator: ";") ?? ""
+            lines.append([
+                row.kind.rawValue, row.timestamp,
+                num(row.steps), num(row.exerciseSeconds),
+                num(row.distanceKm), num(row.caloriesKcal), num(row.goal), num(row.activeMinutes),
+                num(row.value), num(row.hrv), num(row.vascularAge), num(row.heartRate),
+                num(row.stress), num(row.bpSys), num(row.bpDia),
+                num(row.stageCount), stages
+            ].joined(separator: ","))
+        }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("hume-export.csv")
+        try? lines.joined(separator: "\n").write(to: url, atomically: true, encoding: .utf8)
+        return url
+    }
+
+    private func num<T: CustomStringConvertible>(_ value: T?) -> String {
+        guard let value else { return "" }
+        return String(describing: value)
+    }
+}

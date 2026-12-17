@@ -1,0 +1,293 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		031571924DF35C570AC2ACA7 /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABEF8C4FB0088CF4582DEE00 /* AppModel.swift */; };
+		08C7323E04C356163FF72EA4 /* HumeStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5DF1861DADF144E8CD21C86D /* HumeStore.swift */; };
+		316CAE436A3F48F2BF09EDB0 /* InsightsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F034A52FD29A4A97C5DD3C0B /* InsightsView.swift */; };
+		3576F7E7D9916D8A779F1C1B /* Components.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B707883356CFA7BCDF1711B /* Components.swift */; };
+		635386986A9C263912B47F97 /* TodayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DACCF92AB85425E751AF9852 /* TodayView.swift */; };
+		6DDD1490983BE6B6522A33B7 /* SleepView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9EB26F6033114830B214D462 /* SleepView.swift */; };
+		7C9C8414DFA1AE31203221D8 /* HumeBridgeClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 809462373BC6581BBC73E6DE /* HumeBridgeClient.swift */; };
+		959C18ECF487E30ADA763872 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = EA1A82D7A073514DB47B1AE1 /* Assets.xcassets */; };
+		9B1A896C2109994883922CFF /* HumeBLE.swift in Sources */ = {isa = PBXBuildFile; fileRef = 72B1204FC32D7D33213ABAE1 /* HumeBLE.swift */; };
+		B153762D9DEB618510B7DF98 /* HumeCore in Frameworks */ = {isa = PBXBuildFile; productRef = 0BABB4E41C4B43290DF67FA1 /* HumeCore */; };
+		BB9B47F8DC85611FDCC5C56A /* HistoryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E5C3F9CF87A0ED080CAF938 /* HistoryView.swift */; };
+		CBD080706A3108C609AD882E /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1935A95BEC4B706CE7604199 /* RootView.swift */; };
+		CE9DFE6EB569E3E24ED17473 /* HumeApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 55EF2BA19C78F7ADD5F884A8 /* HumeApp.swift */; };
+		D7CE2712AA22EF933CA268FD /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B55F6BC449B898E5546D6E1D /* SettingsView.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		0E5C3F9CF87A0ED080CAF938 /* HistoryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryView.swift; sourceTree = "<group>"; };
+		14DF446CCFAC1E2A714F1516 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		1935A95BEC4B706CE7604199 /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
+		55EF2BA19C78F7ADD5F884A8 /* HumeApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HumeApp.swift; sourceTree = "<group>"; };
+		5DF1861DADF144E8CD21C86D /* HumeStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HumeStore.swift; sourceTree = "<group>"; };
+		70B39A2F53ADFE862BD58FDB /* HumeCore */ = {isa = PBXFileReference; lastKnownFileType = folder; name = HumeCore; path = HumeCore; sourceTree = SOURCE_ROOT; };
+		72B1204FC32D7D33213ABAE1 /* HumeBLE.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HumeBLE.swift; sourceTree = "<group>"; };
+		809462373BC6581BBC73E6DE /* HumeBridgeClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HumeBridgeClient.swift; sourceTree = "<group>"; };
+		9B707883356CFA7BCDF1711B /* Components.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Components.swift; sourceTree = "<group>"; };
+		9EB26F6033114830B214D462 /* SleepView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SleepView.swift; sourceTree = "<group>"; };
+		A5544FAB7E5881999477D300 /* Hume.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Hume.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		ABEF8C4FB0088CF4582DEE00 /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
+		B55F6BC449B898E5546D6E1D /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
+		DACCF92AB85425E751AF9852 /* TodayView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TodayView.swift; sourceTree = "<group>"; };
+		EA1A82D7A073514DB47B1AE1 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		F034A52FD29A4A97C5DD3C0B /* InsightsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InsightsView.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		1008D2B8D6A24C60AF411E71 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B153762D9DEB618510B7DF98 /* HumeCore in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		0486C83D714B27633ACCBD54 /* Resources */ = {
+			isa = PBXGroup;
+			children = (
+				EA1A82D7A073514DB47B1AE1 /* Assets.xcassets */,
+			);
+			path = Resources;
+			sourceTree = "<group>";
+		};
+		1949AE272A302CEA99BF0AB3 = {
+			isa = PBXGroup;
+			children = (
+				86C1EE57AF335E18309BD7D8 /* Hume */,
+				5C52D9773B8E205B1509315F /* Packages */,
+				E24995FFFA3CA32945EED48D /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		5C52D9773B8E205B1509315F /* Packages */ = {
+			isa = PBXGroup;
+			children = (
+				70B39A2F53ADFE862BD58FDB /* HumeCore */,
+			);
+			name = Packages;
+			sourceTree = "<group>";
+		};
+		86C1EE57AF335E18309BD7D8 /* Hume */ = {
+			isa = PBXGroup;
+			children = (
+				ABEF8C4FB0088CF4582DEE00 /* AppModel.swift */,
+				9B707883356CFA7BCDF1711B /* Components.swift */,
+				0E5C3F9CF87A0ED080CAF938 /* HistoryView.swift */,
+				55EF2BA19C78F7ADD5F884A8 /* HumeApp.swift */,
+				72B1204FC32D7D33213ABAE1 /* HumeBLE.swift */,
+				809462373BC6581BBC73E6DE /* HumeBridgeClient.swift */,
+				5DF1861DADF144E8CD21C86D /* HumeStore.swift */,
+				14DF446CCFAC1E2A714F1516 /* Info.plist */,
+				F034A52FD29A4A97C5DD3C0B /* InsightsView.swift */,
+				1935A95BEC4B706CE7604199 /* RootView.swift */,
+				B55F6BC449B898E5546D6E1D /* SettingsView.swift */,
+				9EB26F6033114830B214D462 /* SleepView.swift */,
+				DACCF92AB85425E751AF9852 /* TodayView.swift */,
+				0486C83D714B27633ACCBD54 /* Resources */,
+			);
+			path = Hume;
+			sourceTree = "<group>";
+		};
+		E24995FFFA3CA32945EED48D /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				A5544FAB7E5881999477D300 /* Hume.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		58A1908A33FAE359A2CB8514 /* Hume */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 3ADBEE2D69806186E1CD21D0 /* Build configuration list for PBXNativeTarget "Hume" */;
+			buildPhases = (
+				A730B7109E88E5CA1C75C395 /* Sources */,
+				761A00B4DBBAC46C6E8A1A06 /* Resources */,
+				1008D2B8D6A24C60AF411E71 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = Hume;
+			packageProductDependencies = (
+				0BABB4E41C4B43290DF67FA1 /* HumeCore */,
+			);
+			productName = Hume;
+			productReference = A5544FAB7E5881999477D300 /* Hume.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		200D897142CA464DD51AD0AC /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+					58A1908A33FAE359A2CB8514 = {
+						DevelopmentTeam = UZ9ZW9Z798;
+						ProvisioningStyle = Automatic;
+					};
+				};
+			};
+			buildConfigurationList = EBA9365830C0031429D07A25 /* Build configuration list for PBXProject "Hume" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = 1949AE272A302CEA99BF0AB3;
+			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				DE32844F940471AD3FDEF4E4 /* XCLocalSwiftPackageReference "HumeCore" */,
+			);
+			preferredProjectObjectVersion = 77;
+			productRefGroup = E24995FFFA3CA32945EED48D /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				58A1908A33FAE359A2CB8514 /* Hume */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		761A00B4DBBAC46C6E8A1A06 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				959C18ECF487E30ADA763872 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		A730B7109E88E5CA1C75C395 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				031571924DF35C570AC2ACA7 /* AppModel.swift in Sources */,
+				3576F7E7D9916D8A779F1C1B /* Components.swift in Sources */,
+				BB9B47F8DC85611FDCC5C56A /* HistoryView.swift in Sources */,
+				CE9DFE6EB569E3E24ED17473 /* HumeApp.swift in Sources */,
+				9B1A896C2109994883922CFF /* HumeBLE.swift in Sources */,
+				7C9C8414DFA1AE31203221D8 /* HumeBridgeClient.swift in Sources */,
+				08C7323E04C356163FF72EA4 /* HumeStore.swift in Sources */,
+				316CAE436A3F48F2BF09EDB0 /* InsightsView.swift in Sources */,
+				CBD080706A3108C609AD882E /* RootView.swift in Sources */,
+				D7CE2712AA22EF933CA268FD /* SettingsView.swift in Sources */,
+				6DDD1490983BE6B6522A33B7 /* SleepView.swift in Sources */,
+				635386986A9C263912B47F97 /* TodayView.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		2F2887E0334229ABA0F588B1 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = UZ9ZW9Z798;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Hume/Info.plist;
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.elrik.hume;
+				PRODUCT_NAME = Hume;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+		56A2848AA5F7F38844259052 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				SDKROOT = iphoneos;
+			};
+			name = Debug;
+		};
+		CA4D626EC4BEF07AC3349869 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = UZ9ZW9Z798;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Hume/Info.plist;
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.elrik.hume;
+				PRODUCT_NAME = Hume;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		F11D463B84792C7F9E0E0B96 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				SDKROOT = iphoneos;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		3ADBEE2D69806186E1CD21D0 /* Build configuration list for PBXNativeTarget "Hume" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				CA4D626EC4BEF07AC3349869 /* Debug */,
+				2F2887E0334229ABA0F588B1 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		EBA9365830C0031429D07A25 /* Build configuration list for PBXProject "Hume" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				56A2848AA5F7F38844259052 /* Debug */,
+				F11D463B84792C7F9E0E0B96 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		DE32844F940471AD3FDEF4E4 /* XCLocalSwiftPackageReference "HumeCore" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = HumeCore;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		0BABB4E41C4B43290DF67FA1 /* HumeCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = HumeCore;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = 200D897142CA464DD51AD0AC /* Project object */;
+}

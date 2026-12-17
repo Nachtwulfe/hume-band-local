@@ -1,0 +1,155 @@
+#!/usr/bin/env python3
+"""humectl — one entry point for the local Hume band stack.
+
+Commands:
+  scan                 find the band (needs a BLE adapter on this machine)
+  collect ADDRESS      persistent collector -> SQLite (vendor daemon, MIT)
+  history ADDRESS      one-shot full history dump -> SQLite
+  auto ADDRESS [--set hr --interval 5]   read/set background logging intervals
+  report               local metrics report from the database
+  serve                LAN dashboard (open from any phone browser)
+  seed-demo            fill the DB with synthetic data to see the UI work
+
+Nothing here talks to the vendor's cloud.
+"""
+import argparse
+import subprocess
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).parent
+VENDOR = HERE / "vendor" / "j2208-band-tools" / "tools"
+PY = sys.executable
+DEFAULT_DB = str(HERE / "data" / "hume.db")
+
+
+def run(script: str, extra: list[str]) -> int:
+    cmd = [PY, str(VENDOR / script), *extra]
+    print("+", " ".join(cmd))
+    return subprocess.call(cmd)
+
+
+def main() -> int:
+    p = argparse.ArgumentParser(prog="humectl")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    s = sub.add_parser("scan"); s.add_argument("--seconds", type=int, default=20)
+    s = sub.add_parser("collect"); s.add_argument("address")
+    s.add_argument("--mode", choices=["history", "live"], default="history")
+    s.add_argument("--interval", type=float, default=60.0)
+    s.add_argument("--burst", type=float, default=25.0)
+    s.add_argument("--db", default=DEFAULT_DB)
+    s = sub.add_parser("history"); s.add_argument("address")
+    s.add_argument("--type", default=None, help="one of: total steps sleep hr hrv spo2_auto temp_axil")
+    s.add_argument("--db", default=DEFAULT_DB)
+    s = sub.add_parser("auto"); s.add_argument("address")
+    s.add_argument("--set"); s.add_argument("--interval", type=int)
+    s = sub.add_parser("report"); s.add_argument("--db", default=DEFAULT_DB); s.add_argument("--days", type=int, default=7)
+    s = sub.add_parser("serve"); s.add_argument("--db", default=DEFAULT_DB)
+    s.add_argument("--host", default="0.0.0.0"); s.add_argument("--port", type=int, default=8341)
+    sub.add_parser("seed-demo")
+
+    args = p.parse_args()
+
+    if args.cmd == "scan":
+        return run("j2208.py", ["scan", "--seconds", str(args.seconds)])
+    if args.cmd == "collect":
+        return run("j2208_daemon.py", [args.address, "--mode", args.mode,
+                                        "--interval", str(args.interval),
+                                        "--burst", str(args.burst), "--db", args.db])
+    if args.cmd == "history":
+        # the vendor CLI writes CSV/JSONL; our metrics layer wants the daemon DB.
+        # Simplest correct path: use the daemon in history mode via its types.
+        types = [args.type] if args.type else ["total", "steps", "sleep", "hr", "hrv", "spo2_auto", "temp_axil"]
+        return run("j2208_daemon.py", [args.address, "--mode", "history",
+                                        "--history-every", "1", "--types", *types,
+                                        "--interval", "1", "--db", args.db])
+    if args.cmd == "auto":
+        extra = [args.address]
+        if args.set:
+            extra += ["--set", args.set]
+            if args.interval:
+                extra += ["--interval", str(args.interval)]
+        return run("j2208.py", ["auto", *extra])
+    if args.cmd == "report":
+        from hume import metrics
+        print(metrics.text_report(metrics.connect(args.db), args.days))
+        return 0
+    if args.cmd == "serve":
+        from hume import dashboard
+        dashboard.serve(args.db, args.host, args.port)
+        return 0
+    if args.cmd == "seed-demo":
+        return seed_demo(args.db if hasattr(args, "db") else DEFAULT_DB)
+    return 1
+
+
+def seed_demo(db_path: str) -> int:
+    """Synthetic data shaped exactly like the real decoder output, so the
+    metrics layer and dashboard can be verified without hardware."""
+    import json
+    import random
+    import sqlite3
+    from datetime import date, timedelta
+
+    sys.path.insert(0, str(HERE))
+    from hume import metrics  # noqa: F401  (ensure package imports cleanly)
+
+    path = Path(db_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    con = sqlite3.connect(path)
+    con.executescript("""
+    CREATE TABLE IF NOT EXISTS live (ts TEXT PRIMARY KEY, hr INTEGER, spo2 INTEGER,
+        hrv INTEGER, stress INTEGER, bp_sys INTEGER, bp_dia INTEGER, temp_c REAL);
+    CREATE TABLE IF NOT EXISTS battery (ts TEXT PRIMARY KEY, pct INTEGER, mode TEXT);
+    CREATE TABLE IF NOT EXISTS history (type TEXT, device_time TEXT, payload TEXT,
+        fetched_at TEXT, PRIMARY KEY (type, device_time));
+    CREATE TABLE IF NOT EXISTS events (ts TEXT, kind TEXT, detail TEXT);
+    """)
+    random.seed(7)
+    today = date.today()
+    now = "2026-12-11T12:00:00+00:00"
+
+    def ins(htype, dt, payload):
+        con.execute("INSERT OR REPLACE INTO history VALUES (?,?,?,?)",
+                    (htype, dt, json.dumps(payload), now))
+
+    for i in range(7, -1, -1):
+        d = (today - timedelta(days=i)).isoformat()
+        ins("total", d, {"device_time": d, "steps": random.randint(4000, 14000),
+                         "calories_kcal": round(random.uniform(1600, 2600), 1),
+                         "distance_km": round(random.uniform(2, 9), 2),
+                         "active_minutes": random.randint(20, 90), "goal": 10000})
+        for h in range(24):
+            for m in (0, 10, 20, 30, 40, 50):
+                bpm = random.randint(52, 95) if h < 6 else random.randint(58, 110)
+                ins("hr", f"{d}T{h:02d}:{m:02d}:00", {"device_time": f"{d}T{h:02d}:{m:02d}:00", "value": bpm})
+        for h in range(0, 24, 1):  # HRV hourly
+            ins("hrv", f"{d}T{h:02d}:00:00", {"device_time": f"{d}T{h:02d}:00:00",
+                "hrv": random.randint(25, 70), "vascular_aging": 30,
+                "hr": random.randint(55, 90), "stress": random.randint(1, 60),
+                "bp_sys": random.randint(105, 125), "bp_dia": random.randint(65, 80)})
+        for m in range(0, 24 * 60, 30):  # SpO2 every 30 min
+            ins("spo2_auto", f"{d}T{(m//60):02d}:{(m%60):02d}:00",
+                {"device_time": f"{d}T{(m//60):02d}:{(m%60):02d}:00", "value": random.randint(94, 99)})
+        for m in range(0, 24 * 60, 5):  # temperature every 5 min
+            t = round(36.0 + 0.4 * random.random(), 1)
+            ins("temp_axil", f"{d}T{(m//60):02d}:{(m%60):02d}:00",
+                {"device_time": f"{d}T{(m//60):02d}:{(m%60):02d}:00", "value": t})
+        # one sleep block per night (130-byte equivalent)
+        stages = [2]*40 + [1]*70 + [2]*90 + [3]*60 + [2]*80 + [5]*5 + [2]*100
+        mins = {"deep": stages.count(1), "light": stages.count(2),
+                "rem": stages.count(3), "awake": stages.count(5)}
+        ins("sleep", f"{d}T23:30:00", {"device_time": f"{d}T23:30:00",
+            "count": len(stages), "unit_minutes": 1, **{f"{k}_min": v for k, v in mins.items()}})
+
+    con.execute("INSERT OR REPLACE INTO battery VALUES (?,?,?)", (now, 76, "history"))
+    con.commit()
+    n = con.execute("SELECT COUNT(*) FROM history").fetchone()[0]
+    print(f"seeded {n} synthetic history rows into {db_path}")
+    print("NOTE: this is fake data for verifying the pipeline, not your band.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
