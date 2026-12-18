@@ -342,7 +342,9 @@ struct BLEDevice: Identifiable, Equatable {
         switch central.state {
         case .poweredOn:
             set(.idle, "Bluetooth ready; scanning on demand")
-            if let uuid = rememberedUUID {
+            // Collector mode must leave the band's single BLE central to the
+            // bridge: never auto-connect to the remembered peripheral here.
+            if autoScanEnabled, let uuid = rememberedUUID {
                 let peripherals = central.retrievePeripherals(withIdentifiers: [uuid])
                 if let peripheral = peripherals.first {
                     connect(peripheral)
@@ -400,7 +402,7 @@ struct BLEDevice: Identifiable, Equatable {
         currentKind = nil
         isSyncing = false
         syncLabel = ""
-        if !manualDisconnect {
+        if !manualDisconnect, autoScanEnabled {
             reconnectAttempts += 1
             let delay = min(60, 3 * (1 << min(reconnectAttempts - 1, 5)))
             set(.idle, "Band disconnected; reconnecting in \(Int(delay))s…")

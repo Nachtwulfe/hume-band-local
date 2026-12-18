@@ -112,6 +112,9 @@ final class AppModel: ObservableObject {
             self?.isConnected = state == "connected" || state == "starting"
             if state == "no-band" {
                 self?.statusDetail = "The collector isn't holding the band. Make sure it's powered on, at home, and not connected to another phone/app."
+            } else if state == "connected" || state == "starting" {
+                // Don't leave the "no band" warning on screen after recovery.
+                self?.statusDetail = ""
             }
         }
         bridge.onError = { [weak self] message in
@@ -151,6 +154,7 @@ final class AppModel: ObservableObject {
         switch mode {
         case .auto:
             ble.autoScanEnabled = true
+            ble.prepareForDirectUse()
             if !isConnected && !isScanning { ble.scan() }
         case .direct:
             startDirectScan()
