@@ -144,7 +144,7 @@ struct SettingsView: View {
         Card {
             VStack(alignment: .leading, spacing: 10) {
                 Text("HumeBridge collector").font(Theme.ui(16, .semibold)).foregroundStyle(Theme.text)
-                Text("Use the HTTPS URL printed by ~/hume-local/install-bridge.sh (port 8443 over Tailscale) and the token from ~/.hume-bridge-token.")
+                Text("Saved on this device — enter once. Use the HTTPS Tailscale URL (port 8443), not the LAN IP, when you're away. Keep Tailscale connected on the iPhone and Mac, and keep the Mac awake/logged in.")
                     .font(Theme.ui(11)).foregroundStyle(Theme.mute)
                 TextField("Collector URL", text: $app.collectorURL)
                     .textFieldStyle(.roundedBorder)

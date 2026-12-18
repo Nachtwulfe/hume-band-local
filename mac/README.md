@@ -30,6 +30,10 @@ This folder is the optional collector side of the project. The iPhone app can re
 
 The `install-bridge.sh` script is macOS launchd-specific. On Linux, run the bridge manually or under systemd; use a USB dongle/BlueZ. The app's collector URL/token are separate from the bridge token file; generate/rotate the token with the installer or your own secret store.
 
+## Remote access / keeping it up
+
+The bridge is a LaunchAgent (`com.hume.local-bridge` by default). It starts when you log in; the script runs it under `caffeinate -i -s`, which prevents idle sleep while the agent is running. The Mac must be awake and logged in for the collector to be reachable. If the Mac reboots or you log out, the agent starts at the next login; for always-on access enable auto-login, or install the bridge as a boot LaunchDaemon (or use a process that keeps the Mac awake/logged in). The Tailscale Serve route on 8443 → 127.0.0.1:8765 must remain configured; check `tailscale serve status`. The app now saves the collector URL/token/mode and auto-connects in Collector mode; use the Tailscale HTTPS URL, not the LAN IP, when away. The band must be held by the bridge (one central); if the bridge loses the band, it shows `no-band` and the app's collector status reflects it.
+
 ## Web Bluetooth route (Android)
 
 `hume/static/band.html` can read the band directly in Chrome on Android with no server; it stores data in the phone's IndexedDB and streams live HR. iOS Safari/Chrome do not expose Web Bluetooth, so this route is Android-only; the iPhone app (Direct or Collector) is the iPhone route.

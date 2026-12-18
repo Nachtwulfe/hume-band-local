@@ -2,6 +2,7 @@ import Foundation
 import SwiftUI
 import UIKit
 import HumeCore
+import Security
 
 @MainActor
 final class AppModel: ObservableObject {
@@ -24,10 +25,22 @@ final class AppModel: ObservableObject {
     @Published var logLines: [String] = []
     @Published var isScanning = false
     @Published var isManuallyDisconnected = false
-    @Published var mode: Mode = .auto
+    @Published var mode: Mode = Mode(rawValue: UserDefaults.standard.string(forKey: "humeMode") ?? "") ?? .auto {
+        didSet { UserDefaults.standard.set(mode.rawValue, forKey: "humeMode") }
+    }
     // Leave empty unless you run the optional Mac collector; set your bridge URL/token in Settings.
-    @Published var collectorURL = ""
-    @Published var collectorToken = ""
+    @Published var collectorURL: String = UserDefaults.standard.string(forKey: "humeCollectorURL") ?? "" {
+        didSet { UserDefaults.standard.set(collectorURL, forKey: "humeCollectorURL") }
+    }
+    @Published var collectorToken: String = KeychainStore.read("humeCollectorToken") ?? "" {
+        didSet {
+            if collectorToken.isEmpty {
+                KeychainStore.delete("humeCollectorToken")
+            } else {
+                KeychainStore.save(collectorToken, key: "humeCollectorToken")
+            }
+        }
+    }
     @Published var demo = false
     @Published var records: [HistoryRecord] = []
     @Published var daily: DailySummary?
@@ -106,6 +119,11 @@ final class AppModel: ObservableObject {
         }
 
         refresh()
+
+        // Restore the saved collector connection on launch when Collector mode was selected.
+        if mode == .remote, !collectorURL.isEmpty, !collectorToken.isEmpty {
+            connectRemote()
+        }
     }
 
     // MARK: - Connection
@@ -363,5 +381,53 @@ final class AppModel: ObservableObject {
     private func num<T: CustomStringConvertible>(_ value: T?) -> String {
         guard let value else { return "" }
         return String(describing: value)
+    }
+}
+
+enum KeychainStore {
+    private static let service = Bundle.main.bundleIdentifier ?? "com.elrik.hume"
+
+    static func save(_ value: String, key: String) -> Bool {
+        guard !value.isEmpty else { return delete(key) }
+        let data = Data(value.utf8)
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: key
+        ]
+        let attributes: [String: Any] = [
+            kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        ]
+        let status = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
+        if status == errSecSuccess { return true }
+        guard status == errSecItemNotFound else { return false }
+        var add = query
+        for (key, value) in attributes { add[key] = value }
+        return SecItemAdd(add as CFDictionary, nil) == errSecSuccess
+    }
+
+    static func read(_ key: String) -> String? {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: key,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne
+        ]
+        var item: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
+              let data = item as? Data else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    @discardableResult
+    static func delete(_ key: String) -> Bool {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: key
+        ]
+        return SecItemDelete(query as CFDictionary) == errSecSuccess
     }
 }
