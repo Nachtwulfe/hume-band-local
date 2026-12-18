@@ -77,6 +77,7 @@ struct BridgeRecord {
 final class HumeBridgeClient {
     var onLive: ((LiveMeasurement) -> Void)?
     var onStatus: ((String) -> Void)?
+    var onBattery: ((Int) -> Void)?
     var onRecords: (([BridgeRecord]) -> Void)?
     var onError: ((String) -> Void)?
 
@@ -199,6 +200,9 @@ final class HumeBridgeClient {
             onLive?(measurement)
         case "status":
             if let state = obj["state"] as? String { onStatus?(state) }
+            // The bridge includes the last battery reading in every status
+            // message (and in the initial snapshot on connect).
+            if let pct = (obj["battery"] as? NSNumber)?.intValue { onBattery?(pct) }
         default:
             break
         }

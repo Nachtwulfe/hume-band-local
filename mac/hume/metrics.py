@@ -78,6 +78,14 @@ def daily(con: sqlite3.Connection, day: str) -> dict:
                    distance_km=t.get("distance_km"), active_minutes=t.get("active_minutes"),
                    goal=t.get("goal"))
 
+    # The 0x51 cumulative total can be stale while the day is in progress.
+    # Detailed 0x52 records sum to the same value on completed days; take the
+    # larger of the two so today's count keeps advancing between total writes.
+    detailed = sum(r.get("steps") or 0 for r in _history(con, "steps")
+                   if _day(r.get("device_time") or "") == day)
+    if detailed:
+        out["steps"] = max(out.get("steps") or 0, detailed)
+
     hrs = [r["value"] for r in _history(con, "hr")
            if _day(r.get("device_time") or "") == day and r.get("value")]
     if hrs:

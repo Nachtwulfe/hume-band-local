@@ -42,6 +42,11 @@ struct SettingsView: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text("Settings").font(.system(size: 28, weight: .bold, design: .rounded))
                 Text("Ownership, connection, and local data").font(Theme.ui(11)).foregroundStyle(Theme.mute)
+                if let pct = app.battery {
+                    Text("Band battery \(pct)%\(pct <= 25 ? " · charge soon" : "")")
+                        .font(Theme.mono(10))
+                        .foregroundStyle(pct <= 25 ? Theme.amber : Theme.mute)
+                }
             }
             Spacer()
             StatusPill(text: app.isConnected ? "Connected" : "Offline",

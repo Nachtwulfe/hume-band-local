@@ -197,6 +197,12 @@ plain.executescript("CREATE TABLE history (type TEXT, device_time TEXT, payload 
 plain.execute("INSERT INTO history VALUES (?,?,?,?)",
               ("temp_axil", f"{today}T04:00:00", json.dumps({"value": 36.0}), "now"))
 check("metrics works on tuple rows", metrics._history(plain, "temp_axil") == [{"value": 36.0}])
+# Stale in-progress total must not mask fresher detailed step records.
+ins("total", today, {"device_time": today, "steps": 11})
+ins("steps", f"{today}T05:00:00", {"device_time": f"{today}T05:00:00", "steps": 20})
+ins("steps", f"{today}T06:00:00", {"device_time": f"{today}T06:00:00", "steps": 31})
+check("daily steps uses fresh detailed records", metrics.daily(con, today)["steps"] == 51,
+      metrics.daily(con, today)["steps"])
 rep = metrics.text_report(con)
 check("text report renders", "RECOVERY" in rep.upper() or "recovery" in rep)
 

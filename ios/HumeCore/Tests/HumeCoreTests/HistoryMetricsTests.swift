@@ -177,6 +177,21 @@ final class HistoryMetricsTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(daily.heartRateMean), 64.0, accuracy: 0.01)
     }
 
+    func testDailyStepsUsesFreshDetailedRecordsWhenTotalIsStale() throws {
+        // The band's in-progress 0x51 total can be stale; 0x52 records are fresher.
+        let stale = totals("2026-12-11", steps: 11)
+        let a = try XCTUnwrap(StepsDecoder.records(TestRecordFactory.steps(steps: 30, hour: 9)).first)
+        let b = try XCTUnwrap(StepsDecoder.records(TestRecordFactory.steps(steps: 16, hour: 10)).first)
+        let daily = HistoryMetrics.daily([stale, a, b], day: "2026-12-11")
+        XCTAssertEqual(daily.steps, 46)
+    }
+
+    func testDailyStepsKeepsLargerCompletedTotal() {
+        let completed = totals("2026-12-11", steps: 9000)
+        let detail = StepsDecoder.records(TestRecordFactory.steps(steps: 30)).first!
+        XCTAssertEqual(HistoryMetrics.daily([completed, detail], day: "2026-12-11").steps, 9000)
+    }
+
     func testDailyWithNoDataIsEmpty() {
         let daily = HistoryMetrics.daily([], day: "2026-12-11")
         XCTAssertEqual(daily.date, "2026-12-11")

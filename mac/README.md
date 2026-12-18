@@ -32,7 +32,7 @@ The `install-bridge.sh` script is macOS launchd-specific. On Linux, run the brid
 
 ## Live stream watchdog
 
-The V2 firmware stops pushing the 0x28 heart stream on its own, and history sweeps interrupt it. The bridge watches for quiet: after `--live-idle` seconds (default 6, env `HUME_BRIDGE_LIVE_IDLE`) without a frame it re-sends the start command, resumes live after every history sweep, and reconnects the BLE link if the band stays silent after `--live-max-restarts` attempts (default 5, env `HUME_BRIDGE_LIVE_RESTARTS`) or if CoreBluetooth reports a disconnect. `/api/status` exposes `live_frame_age_s` and `live_restarts` for diagnosis; the bridge logs each re-arm to `~/.hume-bridge/bridge.out.log`. Zero-HR frames (off-wrist/warm-up) are still not stored as readings.
+The V2 firmware stops pushing the 0x28 heart stream on its own, and history sweeps interrupt it. The bridge watches for quiet: after `--live-idle` seconds (default 6, env `HUME_BRIDGE_LIVE_IDLE`) without a frame it re-sends the start command, resumes live after every history sweep, and reconnects the BLE link if the band stays silent after `--live-max-restarts` attempts (default 5, env `HUME_BRIDGE_LIVE_RESTARTS`) or if CoreBluetooth reports a disconnect. `/api/status` exposes `live_frame_age_s` and `live_restarts` for diagnosis; the bridge logs each re-arm to `~/.hume-bridge/bridge.out.log`. Zero-HR frames (off-wrist/warm-up) are still not stored as readings. Status messages (REST, WebSocket snapshot and broadcasts) also carry `battery`; on startup it is seeded from the last stored battery reading so the phone can show a charge level before the band is reacquired.
 
 ## Remote access / keeping it up
 
@@ -57,7 +57,7 @@ The bridge keeps running for live data; the CLI can collect/archive. The databas
 
 ## Verification / limits
 
-- `tests/test_protocol.py`: 33/33 pass — framing, checksums, BCD timestamps, every record layout (HR/HRV/SpO2/temp/totals/sleep), °C/°F rollups, tuple/Row DB compatibility, and the metrics layer, all against synthetic frames built to the documented protocol.
+- `tests/test_protocol.py`: 34/34 pass — framing, checksums, BCD timestamps, every record layout (HR/HRV/SpO2/temp/totals/sleep), °C/°F rollups, fresh in-progress steps, tuple/Row DB compatibility, and the metrics layer, all against synthetic frames built to the documented protocol.
 - `tests/test_live_watchdog.py`: 10/10 pass — collector re-arms the live stream on silence, resumes it after history sweeps, and handles a silent BLE disconnect (fake band, no hardware).
 - Pipeline verified end-to-end with `humectl seed-demo` (synthetic data, clearly labelled): DB → metrics → report → HTTP API → dashboard.
 - The protocol was verified against a real Hume Band V2 by the upstream author; the bridge/app have been used with real hardware (live HR, etc.). Firmware differences are possible on V1/2.0. Raw PPG returns zeros on V2; live is ~2 Hz; band history is ~4–5 days.

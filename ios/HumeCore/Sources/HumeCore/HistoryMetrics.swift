@@ -56,6 +56,17 @@ public enum HistoryMetrics {
             summary.activeMinutes = total.activeMinutes
         }
 
+        // The band writes its cumulative daily total (0x51) only periodically;
+        // while a day is in progress it can be stale. Detailed 0x52 records
+        // sum to the same value on completed days (PROTOCOL.md validation) and
+        // are fresher today, so take the larger of the two.
+        let detailedSteps = todays.filter { $0.kind == .steps }
+            .compactMap { $0.steps.map { Int($0) } }
+            .reduce(0, +)
+        if detailedSteps > 0 {
+            summary.steps = UInt32(max(Int(summary.steps ?? 0), detailedSteps))
+        }
+
         let heartRates = todays.filter { $0.kind == .hr }.compactMap { record -> Int? in
             guard let value = record.value, value > 0 else { return nil }
             return Int(value)

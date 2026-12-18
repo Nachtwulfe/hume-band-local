@@ -51,7 +51,7 @@ Requirements: Xcode 26.x (the project uses Swift 6.2 tools; tested with Xcode 26
    ```
    The script builds the Hume scheme to `/tmp/hume-build` by default. For a device build, set `DESTINATION='platform=iOS,id=YOUR_UDID'`, `DEVELOPMENT_TEAM=YOUR_TEAM_ID`, and `PRODUCT_BUNDLE_IDENTIFIER=com.yourname.hume`; for a generic build, leave the destination as `generic/platform=iOS`. See the script for details. The script does not sign for distribution; use Xcode/archive/export for TestFlight/Ad Hoc.
 
-Tests: `swift test` inside `ios/HumeCore` (HumeCore unit tests), and the protocol tests in `mac/tests/test_protocol.py` (see `mac/README.md` for the venv/deps). The protocol suite is 33/33; the HumeCore tests cover decoders/metrics, cuff calibration and °F conversion.
+Tests: `swift test` inside `ios/HumeCore` (113 HumeCore unit tests), and the protocol tests in `mac/tests/test_protocol.py` (see `mac/README.md` for the venv/deps). The protocol suite is 34/34; the HumeCore tests cover decoders/metrics, cuff calibration, °F conversion and in-progress step totals.
 
 ## Project layout
 
@@ -69,6 +69,8 @@ Tests: `swift test` inside `ios/HumeCore` (HumeCore unit tests), and the protoco
 - Blood pressure is the band's cuffless optical estimate, not a cuff measurement; the docs note it has not been confirmed against a cuff. The iOS app can smooth single-frame noise (median of recent readings) and apply fixed offsets from a cuff reading entered in Settings → Blood pressure calibration; this aligns the displayed estimate to your own cuff but cannot make the sensor more accurate, and raw stored data/CSV/collector archive remain untouched. It is not medical advice. Temperature is displayed in °F in the app and Web Bluetooth page (wire values stay Celsius).
 - The recovery score is a transparent heuristic, not clinical.
 - History is limited by what the band/collector has stored (the band itself keeps ~4–5 days); the Mac collector can archive more if it runs.
+- Steps for the current day are shown on Today and in History/Insights. The band's cumulative daily total (0x51) can be stale while the day is in progress, so the app and collector use the larger of that total and the sum of the detailed 0x52 step records (they match exactly on completed days).
+- Battery level appears in the Today header, the metrics grid, Settings, and the collector dashboard. The collector keeps the last known reading across restarts; the app persists it locally and prompts to charge at ≤25% (alert at ≤15%).
 
 ## Privacy, security, legal
 

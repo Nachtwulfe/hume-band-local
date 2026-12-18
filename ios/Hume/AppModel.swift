@@ -48,6 +48,9 @@ final class AppModel: ObservableObject {
     @Published var nights: [SleepNight] = []
     @Published var selectedDay: String = HumeDate.string(Date())
     @Published var alert: String?
+    /// Last battery percentage reported by the band (direct or via collector).
+    @Published var battery: Int?
+    @Published var batteryUpdated: Date?
     @Published var bpCalibration: BloodPressureCalibration = AppModel.loadBPCalibration() {
         didSet { AppModel.saveBPCalibration(bpCalibration) }
     }
@@ -123,6 +126,7 @@ final class AppModel: ObservableObject {
                 if added > 0 || complete { self.refresh() }
             }
         }
+        ble.onBattery = { [weak self] pct in self?.updateBattery(pct) }
 
         bridge.onLive = { [weak self] measurement in self?.applyLive(measurement, source: "Collector") }
         bridge.onStatus = { [weak self] state in
@@ -138,7 +142,9 @@ final class AppModel: ObservableObject {
         bridge.onError = { [weak self] message in
             self?.statusDetail = message
         }
+        bridge.onBattery = { [weak self] pct in self?.updateBattery(pct) }
 
+        battery = store.battery
         refresh()
 
         // Restore the saved collector connection on launch when Collector mode was selected.
@@ -293,6 +299,32 @@ final class AppModel: ObservableObject {
         daily = HistoryMetrics.daily(dayRecords, day: selectedDay)
     }
 
+    // MARK: - Battery & steps
+
+    private func updateBattery(_ pct: Int) {
+        guard (0...100).contains(pct) else { return }
+        battery = pct
+        batteryUpdated = Date()
+        store.setDevice(name: store.deviceName, address: store.deviceAddress,
+                        firmware: store.firmware, battery: pct)
+    }
+
+    /// Today's steps from stored history, using fresh detailed step records
+    /// when the band's cumulative daily total is still in progress.
+    var todaySteps: Int? {
+        let today = HumeDate.string(Date())
+        if selectedDay == today { return daily?.steps.map { Int($0) } }
+        return HistoryMetrics.daily(store.records(forDay: today), day: today).steps.map { Int($0) }
+    }
+
+    var todayGoal: Int? {
+        let today = HumeDate.string(Date())
+        let goal = selectedDay == today
+            ? daily?.goal
+            : HistoryMetrics.daily(store.records(forDay: today), day: today).goal
+        return goal.flatMap { $0 > 0 ? Int($0) : nil }
+    }
+
     // MARK: - Blood pressure display / calibration
 
     /// Smoothed, optionally cuff-calibrated estimate shown in the UI.
@@ -335,6 +367,10 @@ final class AppModel: ObservableObject {
     }
 
     private func checkAlert(_ measurement: LiveMeasurement) {
+        if let pct = battery, pct <= 15 {
+            alert = "Band battery \(pct)% — charge it soon."
+            return
+        }
         if measurement.spo2 > 0, measurement.spo2 < 90 {
             alert = "SpO2 \(measurement.spo2)% — low. Check the band and your position."
             return

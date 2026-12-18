@@ -80,6 +80,15 @@ class Bridge:
         self.stop = asyncio.Event()
         self.address: str | None = None
         self.battery: int | None = None
+        # Show the last known charge level until the band reports a fresh one
+        # (e.g. right after a restart, before the band is reacquired).
+        try:
+            row = store.db.execute(
+                "SELECT pct FROM battery ORDER BY ts DESC LIMIT 1").fetchone()
+            if row:
+                self.battery = row[0]
+        except Exception:
+            pass
         self.last_live: dict[str, Any] | None = None
         self.last_error: str | None = None
         self.started = time.monotonic()

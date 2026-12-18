@@ -15,6 +15,8 @@ struct TodayView: View {
                     demoBanner
                 }
 
+                stepsCard
+
                 if !app.isConnected {
                     connectCard
                 } else {
@@ -38,7 +40,7 @@ struct TodayView: View {
         HStack(alignment: .center) {
             VStack(alignment: .leading, spacing: 3) {
                 Text("Hume").font(.system(size: 30, weight: .bold, design: .rounded))
-                Text(sourceText).font(Theme.ui(12)).foregroundStyle(Theme.mute)
+                Text(sourceText + batteryText).font(Theme.ui(12)).foregroundStyle(Theme.mute)
             }
             Spacer()
             StatusPill(text: app.statusText, color: app.isConnected ? Theme.green : Theme.mute)
@@ -50,6 +52,38 @@ struct TodayView: View {
         if app.liveSource == "Collector" { return "Live · via HumeBridge" }
         if app.liveSource == "Band" { return "Live · direct BLE" }
         return app.isConnected ? "Connected" : "Not connected"
+    }
+
+    /// Visible even when the band is offline: last reported charge level.
+    private var batteryText: String {
+        guard let pct = app.battery else { return "" }
+        return " · Band \(pct)%"
+    }
+
+    private var stepsCard: some View {
+        Card {
+            HStack(alignment: .center, spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Steps today").font(Theme.ui(12)).foregroundStyle(Theme.mute)
+                    Text(app.todaySteps?.formatted() ?? "—")
+                        .font(.system(size: 34, weight: .bold, design: .rounded))
+                        .monospacedDigit()
+                    Text(goalText).font(Theme.ui(10)).foregroundStyle(Theme.mute)
+                }
+                Spacer()
+                Image(systemName: "figure.walk")
+                    .font(.system(size: 30))
+                    .foregroundStyle(Theme.cyan)
+            }
+        }
+    }
+
+    private var goalText: String {
+        if let goal = app.todayGoal, let steps = app.todaySteps {
+            let pct = min(100, Int(Double(steps) / Double(goal) * 100))
+            return "Goal \(goal.formatted()) · \(pct)%"
+        }
+        return "From the band's stored step records"
     }
 
     private var demoBanner: some View {
@@ -179,6 +213,9 @@ struct TodayView: View {
                        accent: Theme.pink)
             MetricTile(title: "Stress", value: app.live?.sanitizedStress.map { "\($0)/100" } ?? "—",
                        subtitle: nil, accent: Theme.amber)
+            MetricTile(title: "Band battery", value: app.battery.map { "\($0)%" } ?? "—",
+                       subtitle: batterySubtitle,
+                       accent: batteryColor)
             MetricTile(title: "Data quality", value: qualityText,
                        subtitle: app.live?.isValid == true ? "Plausible" : "Check band",
                        accent: app.live?.isValid == true ? Theme.green : Theme.amber)
@@ -188,6 +225,19 @@ struct TodayView: View {
     private var bpText: String {
         guard let bp = app.displayedBloodPressure else { return "—" }
         return "\(bp.sys)/\(bp.dia)"
+    }
+
+    private var batterySubtitle: String? {
+        guard let pct = app.battery else { return "Unknown" }
+        if pct <= 15 { return "Charge now" }
+        if pct <= 25 { return "Charge soon" }
+        return app.batteryUpdated.map { "Updated \($0.formatted(date: .omitted, time: .shortened))" }
+            ?? "Last reported"
+    }
+
+    private var batteryColor: Color {
+        guard let pct = app.battery else { return Theme.mute }
+        return pct <= 25 ? Theme.amber : Theme.green
     }
 
     private var qualityText: String {

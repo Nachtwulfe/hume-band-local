@@ -29,6 +29,7 @@ struct BLEDevice: Identifiable, Equatable {
     var onLive: ((LiveMeasurement) -> Void)?
     var onHistory: (([HistoryRecord], Bool) -> Void)?
     var onStatus: ((String, Bool) -> Void)?
+    var onBattery: ((Int) -> Void)?
     var onFound: (([BLEDevice]) -> Void)?
     var onSync: ((String, Bool) -> Void)?
 
@@ -327,7 +328,9 @@ struct BLEDevice: Identifiable, Equatable {
 
     private func handleDeviceInfo(_ data: Data) {
         guard data.first == 0x13, data.count >= 2 else { return }
-        battery = Int(data[1])
+        let pct = Int(data[1])
+        battery = pct
+        onBattery?(pct)
     }
 
     private func handleVersion(_ data: Data) {
