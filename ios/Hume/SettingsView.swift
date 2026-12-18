@@ -4,6 +4,8 @@ import HumeCore
 struct SettingsView: View {
     @EnvironmentObject var app: AppModel
     @State private var eraseConfirm = false
+    @State private var cuffSys = ""
+    @State private var cuffDia = ""
 
     var body: some View {
         ScrollView {
@@ -12,6 +14,7 @@ struct SettingsView: View {
                 modeCard
                 directCard
                 collectorCard
+                calibrationCard
                 logCard
                 demoCard
                 dataCard
@@ -163,6 +166,45 @@ struct SettingsView: View {
         }
     }
 
+    private var calibrationCard: some View {
+        Card {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Blood pressure calibration").font(Theme.ui(16, .semibold)).foregroundStyle(Theme.text)
+                Text("The band's BP is a cuffless optical estimate, not a cuff measurement. Take a cuff reading while the band is streaming, enter systolic/diastolic below, and the app derives fixed offsets from the band's recent median estimate. This aligns the estimate to your cuff and smooths frame noise; it cannot make the sensor itself more accurate. Display only — stored samples, CSV and the collector archive stay raw. Not medical advice.")
+                    .font(Theme.ui(11)).foregroundStyle(Theme.mute)
+                HStack {
+                    TextField("Cuff systolic", text: $cuffSys)
+                        .textFieldStyle(.roundedBorder)
+                        .keyboardType(.numberPad)
+                    TextField("Cuff diastolic", text: $cuffDia)
+                        .textFieldStyle(.roundedBorder)
+                        .keyboardType(.numberPad)
+                }
+                HStack {
+                    PrimaryButton(title: "Calibrate to cuff") {
+                        app.calibrateBP(cuffSys: Int(cuffSys) ?? 0, cuffDia: Int(cuffDia) ?? 0)
+                    }
+                    SecondaryButton(title: "Clear") {
+                        app.clearBPCalibration()
+                        cuffSys = ""
+                        cuffDia = ""
+                    }
+                }
+                Text(calibrationStatus).font(Theme.mono(10)).foregroundStyle(Theme.mute)
+            }
+        }
+    }
+
+    private var calibrationStatus: String {
+        let est = app.currentBPEstimate.map { "Band estimate (median): \($0.sys)/\($0.dia)" }
+            ?? "No recent band estimate"
+        let offsets = app.bpCalibration.isActive
+            ? String(format: "Offsets: %+d/%+d mmHg", app.bpCalibration.systolicOffset,
+                     app.bpCalibration.diastolicOffset)
+            : "No calibration (raw estimate)"
+        return est + " · " + offsets
+    }
+
     private var demoCard: some View {
         Card {
             VStack(alignment: .leading, spacing: 10) {
@@ -204,7 +246,7 @@ struct SettingsView: View {
                 Text("About").font(Theme.ui(16, .semibold)).foregroundStyle(Theme.text)
                 Text("Hume is a local app for the J2208/Hume Band. It reads the band's documented BLE protocol, stores data on the phone, and can use a home collector for remote access.")
                     .font(Theme.ui(11)).foregroundStyle(Theme.mute)
-                Text("Limitations: live data is derived at ~2 Hz; raw PPG/ECG are not implemented on V2 firmware; band history is roughly 4-5 days; blood pressure is a cuffless optical estimate, not a cuff measurement; none of this is medical advice.")
+                Text("Limitations: live data is derived at ~2 Hz; raw PPG/ECG are not implemented on V2 firmware; band history is roughly 4-5 days; temperature is shown in °F (wire values are Celsius); blood pressure is a cuffless optical estimate, not a cuff measurement — Settings lets you align it to a cuff reading, which does not make the sensor more accurate; none of this is medical advice.")
                     .font(Theme.ui(10)).foregroundStyle(Theme.mute)
             }
         }

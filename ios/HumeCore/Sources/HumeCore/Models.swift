@@ -301,6 +301,11 @@ public struct DailySummary: Sendable, Equatable {
     public var temperatureMeanC: Double?
     public var sleep: SleepNight?
 
+    /// Mean skin temperature in degrees Fahrenheit for display.
+    public var temperatureMeanF: Double? {
+        temperatureMeanC.map { Temperature.fahrenheit($0) }
+    }
+
     public init(
         date: String = "",
         steps: UInt32? = nil,

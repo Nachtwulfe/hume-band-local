@@ -172,10 +172,10 @@ struct TodayView: View {
                        accent: Theme.green)
             MetricTile(title: "HRV", value: app.live.map { $0.sanitizedHRV.map { "\($0) ms" } ?? "—" } ?? "—",
                        subtitle: nil, accent: Theme.pink)
-            MetricTile(title: "Temperature", value: app.live?.sanitizedTemperatureC.map { String(format: "%.1f°C", $0) } ?? "—",
+            MetricTile(title: "Temperature", value: app.live?.sanitizedTemperatureF.map { String(format: "%.1f°F", $0) } ?? "—",
                        subtitle: nil, accent: Theme.amber)
             MetricTile(title: "Blood pressure", value: bpText,
-                       subtitle: "cuffless estimate",
+                       subtitle: app.bpCalibration.isActive ? "cuff-calibrated estimate" : "cuffless estimate",
                        accent: Theme.pink)
             MetricTile(title: "Stress", value: app.live?.sanitizedStress.map { "\($0)/100" } ?? "—",
                        subtitle: nil, accent: Theme.amber)
@@ -186,7 +186,7 @@ struct TodayView: View {
     }
 
     private var bpText: String {
-        guard let bp = app.live?.bloodPressure else { return "—" }
+        guard let bp = app.displayedBloodPressure else { return "—" }
         return "\(bp.sys)/\(bp.dia)"
     }
 

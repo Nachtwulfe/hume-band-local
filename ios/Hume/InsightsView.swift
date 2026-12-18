@@ -92,8 +92,8 @@ struct InsightsView: View {
                     if let steps = daily.stepsText {
                         insightRow("Steps", steps, "Daily totals from the band")
                     }
-                    if let bp = daily.bpSysMean, let dia = daily.bpDiaMean {
-                        insightRow("Blood pressure", "\(bp)/\(dia)", "Cuffless estimate; zeros skipped")
+                    if let bp = app.calibratedBP(sys: daily.bpSysMean, dia: daily.bpDiaMean) {
+                        insightRow("Blood pressure", "\(bp.sys)/\(bp.dia)", "Cuffless estimate; zeros skipped\(app.bpCalibration.isActive ? "; cuff-calibrated" : "")")
                     }
                 }
                 Text("These are heuristic components. They are not a diagnosis and not a medical recommendation.")

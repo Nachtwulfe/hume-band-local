@@ -112,7 +112,7 @@ struct HistoryView: View {
                              subtitle: daily.map { "\(intText($0.heartRateMin))–\(intText($0.heartRateMax))" } ?? nil, accent: Theme.pink)
                     StatTile(title: "HRV", value: daily?.hrvMean.map { "\(Int($0)) ms" } ?? "—", subtitle: nil, accent: Theme.pink)
                     StatTile(title: "SpO2", value: daily?.spo2Mean.map { "\(Int($0))%" } ?? "—", subtitle: nil, accent: Theme.green)
-                    StatTile(title: "Temperature", value: daily?.temperatureMeanC.map { String(format: "%.1f°C", $0) } ?? "—", subtitle: nil, accent: Theme.amber)
+                    StatTile(title: "Temperature", value: daily?.temperatureMeanF.map { String(format: "%.1f°F", $0) } ?? "—", subtitle: nil, accent: Theme.amber)
                     StatTile(title: "Blood pressure", value: bpText(daily), subtitle: daily?.bloodPressureReadings.map { "\(Int($0)) readings" } ?? nil, accent: Theme.pink)
                     StatTile(title: "Sleep",
                              value: daily.flatMap { $0.sleep }.map { sleep in "\(Int(sleep.totalMinutes / 60))h \(Int(sleep.totalMinutes % 60))m" } ?? "—",
@@ -124,8 +124,8 @@ struct HistoryView: View {
     }
 
     private func bpText(_ daily: DailySummary?) -> String {
-        guard let daily, let sys = daily.bpSysMean, let dia = daily.bpDiaMean else { return "—" }
-        return "\(sys)/\(dia)"
+        guard let bp = app.calibratedBP(sys: daily?.bpSysMean, dia: daily?.bpDiaMean) else { return "—" }
+        return "\(bp.sys)/\(bp.dia)"
     }
 
     private var chartCard: some View {

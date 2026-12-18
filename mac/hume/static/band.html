@@ -170,7 +170,7 @@ function renderLive(){
   const el = $('cards');
   let c = el.querySelector('.live');
   if (!c) { c=document.createElement('div'); c.className='live'; el.appendChild(c); }
-  c.innerHTML = `<div class="card"><div class="v">${last.hr||'—'} bpm</div><div class="l">live · BP ${last.sys&&last.dia? last.sys+'/'+last.dia : '—'} · HRV ${last.hrv||'—'} · SpO2 ${last.spo2||'—'} · ${last.temp}°C</div></div>`;
+  c.innerHTML = `<div class="card"><div class="v">${last.hr||'—'} bpm</div><div class="l">live · BP ${last.sys&&last.dia? last.sys+'/'+last.dia : '—'} · HRV ${last.hrv||'—'} · SpO2 ${last.spo2||'—'} · ${(last.temp*9/5+32).toFixed(1)}°F</div></div>`;
 }
 $('connect').addEventListener('click', async ()=>{ db = await openDB(); await connect(); });
 </script>

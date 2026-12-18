@@ -48,6 +48,24 @@ final class AppModel: ObservableObject {
     @Published var nights: [SleepNight] = []
     @Published var selectedDay: String = HumeDate.string(Date())
     @Published var alert: String?
+    @Published var bpCalibration: BloodPressureCalibration = AppModel.loadBPCalibration() {
+        didSet { AppModel.saveBPCalibration(bpCalibration) }
+    }
+    /// Recent valid live BP estimates, for median smoothing and cuff calibration.
+    @Published var recentBP: [(sys: Int, dia: Int)] = []
+
+    private static let bpKey = "humeBPCalibration"
+
+    private static func loadBPCalibration() -> BloodPressureCalibration {
+        guard let data = UserDefaults.standard.data(forKey: bpKey),
+              let c = try? JSONDecoder().decode(BloodPressureCalibration.self, from: data) else { return .zero }
+        return c
+    }
+
+    private static func saveBPCalibration(_ c: BloodPressureCalibration) {
+        guard let data = try? JSONEncoder().encode(c) else { return }
+        UserDefaults.standard.set(data, forKey: bpKey)
+    }
 
     let store: HumeStore
     let ble: HumeBLE
@@ -254,6 +272,10 @@ final class AppModel: ObservableObject {
         liveSource = source
         lastLiveDate = Date()
         isLive = true
+        if let bp = measurement.bloodPressure {
+            recentBP.append((Int(bp.sys), Int(bp.dia)))
+            if recentBP.count > 12 { recentBP.removeFirst(recentBP.count - 12) }
+        }
         if !demo {
             if Date().timeIntervalSince(lastLiveSave) >= 5 {
                 store.addLive(measurement, source: source)
@@ -269,6 +291,47 @@ final class AppModel: ObservableObject {
     private func refreshDailyOnly() {
         let dayRecords = store.records(forDay: selectedDay)
         daily = HistoryMetrics.daily(dayRecords, day: selectedDay)
+    }
+
+    // MARK: - Blood pressure display / calibration
+
+    /// Smoothed, optionally cuff-calibrated estimate shown in the UI.
+    /// Raw frames, stored samples and CSV exports are never altered.
+    var displayedBloodPressure: (sys: Int, dia: Int)? {
+        guard let last = lastLiveDate, Date().timeIntervalSince(last) < 60 else { return nil }
+        return bpCalibration.display(recentBP)
+    }
+
+    /// Uncalibrated median of recent frames, used as the calibration reference.
+    var currentBPEstimate: (sys: Int, dia: Int)? {
+        guard let last = lastLiveDate, Date().timeIntervalSince(last) < 60 else { return nil }
+        return BloodPressureCalibration.median(recentBP)
+    }
+
+    /// Apply the display-only offsets to a historical mean.
+    func calibratedBP(sys: Int?, dia: Int?) -> (sys: Int, dia: Int)? {
+        guard let sys, let dia else { return nil }
+        return bpCalibration.apply(sys: sys, dia: dia)
+    }
+
+    func calibrateBP(cuffSys: Int, cuffDia: Int) {
+        guard let est = currentBPEstimate else {
+            statusDetail = "No recent band BP estimate. Wear the band and wait for a live reading."
+            return
+        }
+        guard let c = BloodPressureCalibration.fromCuff(estimateSys: est.sys, estimateDia: est.dia,
+                                                        cuffSys: cuffSys, cuffDia: cuffDia) else {
+            statusDetail = "Cuff values must be plausible and within \(BloodPressureCalibration.maxOffset) mmHg of the band estimate."
+            return
+        }
+        bpCalibration = c
+        statusDetail = String(format: "BP calibrated: %+d/%+d mmHg vs the band estimate. Displayed values only.",
+                             c.systolicOffset, c.diastolicOffset)
+    }
+
+    func clearBPCalibration() {
+        bpCalibration = .zero
+        statusDetail = "BP calibration cleared; showing the band's raw estimate."
     }
 
     private func checkAlert(_ measurement: LiveMeasurement) {

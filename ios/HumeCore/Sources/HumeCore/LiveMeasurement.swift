@@ -127,6 +127,11 @@ public struct LiveMeasurement: Sendable, Equatable {
         temperatureTenths == 0 || (250...450).contains(temperatureTenths) ? temperatureC : nil
     }
 
+    /// Sanitized temperature in degrees Fahrenheit for display.
+    public var sanitizedTemperatureF: Double? {
+        sanitizedTemperatureC.map { Temperature.fahrenheit($0) }
+    }
+
     public var bloodPressure: (sys: UInt8, dia: UInt8)? {
         guard let sys = sanitizedSystolic, let dia = sanitizedDiastolic,
               sys > 0, dia > 0, sys > dia else { return nil }

@@ -31,7 +31,9 @@ def _history(con: sqlite3.Connection, htype: str, since: str | None = None) -> l
         sql += " AND device_time >= ?"
         args.append(since)
     sql += " ORDER BY device_time"
-    return [json.loads(r["payload"]) for r in con.execute(sql, args)]
+    # The bridge passes the collector's connection (plain tuples); the CLI's
+    # metrics.connect() passes sqlite3.Row. Index by position for both.
+    return [json.loads(row[0]) for row in con.execute(sql, args)]
 
 
 def _day(ts: str) -> str:
@@ -111,6 +113,7 @@ def daily(con: sqlite3.Connection, day: str) -> dict:
              if _day(r.get("device_time") or "") == day and r.get("value")]
     if temps:
         out["temp_mean_c"] = round(mean(temps), 2)
+        out["temp_mean_f"] = round(mean(temps) * 9 / 5 + 32, 2)
 
     nights = {n["date"]: n for n in sleep_nights(con)}
     # a night is attributed to the day you woke up
@@ -232,7 +235,8 @@ def text_report(con: sqlite3.Connection, days: int = 7) -> str:
         lines.append("  notes: " + "; ".join(rec["notes"]))
     d = daily(con, today)
     if any(k in d for k in ("steps", "hr_mean", "hrv_mean")):
-        lines.append("  " + json.dumps({k: v for k, v in d.items() if k != "date" and v is not None}))
+        lines.append("  " + json.dumps({k: v for k, v in d.items()
+                                        if k not in ("date", "temp_mean_c") and v is not None}))
     lines.append("")
     lines.append("LAST NIGHTS")
     for n in sleep_nights(con)[:3]:

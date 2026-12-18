@@ -51,7 +51,7 @@ Requirements: Xcode 26.x (the project uses Swift 6.2 tools; tested with Xcode 26
    ```
    The script builds the Hume scheme to `/tmp/hume-build` by default. For a device build, set `DESTINATION='platform=iOS,id=YOUR_UDID'`, `DEVELOPMENT_TEAM=YOUR_TEAM_ID`, and `PRODUCT_BUNDLE_IDENTIFIER=com.yourname.hume`; for a generic build, leave the destination as `generic/platform=iOS`. See the script for details. The script does not sign for distribution; use Xcode/archive/export for TestFlight/Ad Hoc.
 
-Tests: `swift test` inside `ios/HumeCore` (HumeCore unit tests), and the protocol tests in `mac/tests/test_protocol.py` (see `mac/README.md` for the venv/deps). The protocol suite is 31/31; the HumeCore tests cover the decoders/metrics.
+Tests: `swift test` inside `ios/HumeCore` (HumeCore unit tests), and the protocol tests in `mac/tests/test_protocol.py` (see `mac/README.md` for the venv/deps). The protocol suite is 33/33; the HumeCore tests cover decoders/metrics, cuff calibration and °F conversion.
 
 ## Project layout
 
@@ -66,7 +66,7 @@ Tests: `swift test` inside `ios/HumeCore` (HumeCore unit tests), and the protoco
 - HumeCore unit tests: decoders, history accumulation/metrics, demo feed.
 - End-to-end pipeline verified with synthetic `humectl seed-demo` (DB → metrics → report → HTTP API → dashboard).
 - The protocol was verified against a real Hume Band V2 by the upstream author; the bridge/app have been used with real hardware (live HR, etc.). Firmware differences are possible (V1/2.0, raw PPG zeros on V2, live ~2 Hz, band history ~4–5 days).
-- Blood pressure is the band's cuffless optical estimate, not a cuff measurement; the docs note it has not been confirmed against a cuff. It is not medical advice.
+- Blood pressure is the band's cuffless optical estimate, not a cuff measurement; the docs note it has not been confirmed against a cuff. The iOS app can smooth single-frame noise (median of recent readings) and apply fixed offsets from a cuff reading entered in Settings → Blood pressure calibration; this aligns the displayed estimate to your own cuff but cannot make the sensor more accurate, and raw stored data/CSV/collector archive remain untouched. It is not medical advice. Temperature is displayed in °F in the app and Web Bluetooth page (wire values stay Celsius).
 - The recovery score is a transparent heuristic, not clinical.
 - History is limited by what the band/collector has stored (the band itself keeps ~4–5 days); the Mac collector can archive more if it runs.
 

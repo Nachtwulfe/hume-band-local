@@ -186,6 +186,17 @@ check("bp rollup mean/min/max", (day.get("bp_sys_mean"), day.get("bp_dia_mean"),
       day.get("bp_sys_min"), day.get("bp_sys_max")) == (121, 78, 118, 124), day)
 check("bp latest is newest non-zero", metrics.bp_latest(con) ==
       {"t": f"{today}T01:00:00", "sys": 124, "dia": 80}, metrics.bp_latest(con))
+ins("temp_axil", f"{today}T02:00:00", {"device_time": f"{today}T02:00:00", "value": 36.0})
+ins("temp_axil", f"{today}T03:00:00", {"device_time": f"{today}T03:00:00", "value": 37.0})
+day = metrics.daily(con, today)
+check("temp rollup exposes celsius and fahrenheit",
+      day.get("temp_mean_c") == 36.5 and day.get("temp_mean_f") == 97.7, day)
+# The bridge's connection returns plain tuples; metrics must still work.
+plain = sqlite3.connect(":memory:")
+plain.executescript("CREATE TABLE history (type TEXT, device_time TEXT, payload TEXT, fetched_at TEXT)")
+plain.execute("INSERT INTO history VALUES (?,?,?,?)",
+              ("temp_axil", f"{today}T04:00:00", json.dumps({"value": 36.0}), "now"))
+check("metrics works on tuple rows", metrics._history(plain, "temp_axil") == [{"value": 36.0}])
 rep = metrics.text_report(con)
 check("text report renders", "RECOVERY" in rep.upper() or "recovery" in rep)
 

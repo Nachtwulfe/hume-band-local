@@ -57,11 +57,11 @@ The bridge keeps running for live data; the CLI can collect/archive. The databas
 
 ## Verification / limits
 
-- `tests/test_protocol.py`: 31/31 pass — framing, checksums, BCD timestamps, every record layout (HR/HRV/SpO2/temp/totals/sleep), and the metrics layer, all against synthetic frames built to the documented protocol.
+- `tests/test_protocol.py`: 33/33 pass — framing, checksums, BCD timestamps, every record layout (HR/HRV/SpO2/temp/totals/sleep), °C/°F rollups, tuple/Row DB compatibility, and the metrics layer, all against synthetic frames built to the documented protocol.
 - `tests/test_live_watchdog.py`: 10/10 pass — collector re-arms the live stream on silence, resumes it after history sweeps, and handles a silent BLE disconnect (fake band, no hardware).
 - Pipeline verified end-to-end with `humectl seed-demo` (synthetic data, clearly labelled): DB → metrics → report → HTTP API → dashboard.
 - The protocol was verified against a real Hume Band V2 by the upstream author; the bridge/app have been used with real hardware (live HR, etc.). Firmware differences are possible on V1/2.0. Raw PPG returns zeros on V2; live is ~2 Hz; band history is ~4–5 days.
-- Blood pressure is the band's cuffless optical estimate, not a cuff measurement; the docs note it has not been confirmed against a cuff. It is not medical advice. The recovery heuristic is transparent weights, not clinical.
+- Blood pressure is the band's cuffless optical estimate, not a cuff measurement; the docs note it has not been confirmed against a cuff. It is not medical advice. The iOS app offers optional cuff-based offset calibration and median smoothing for its own display; the collector serves the band's raw BP bytes unchanged. The recovery heuristic is transparent weights, not clinical. Wire temperature values are Celsius (`temp_c` / `temp_mean_c`); `temp_mean_f` and the Web Bluetooth page display °F.
 
 ## Security / privacy / legal
 
