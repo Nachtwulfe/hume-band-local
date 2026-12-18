@@ -30,6 +30,10 @@ This folder is the optional collector side of the project. The iPhone app can re
 
 The `install-bridge.sh` script is macOS launchd-specific. On Linux, run the bridge manually or under systemd; use a USB dongle/BlueZ. The app's collector URL/token are separate from the bridge token file; generate/rotate the token with the installer or your own secret store.
 
+## Live stream watchdog
+
+The V2 firmware stops pushing the 0x28 heart stream on its own, and history sweeps interrupt it. The bridge watches for quiet: after `--live-idle` seconds (default 6, env `HUME_BRIDGE_LIVE_IDLE`) without a frame it re-sends the start command, resumes live after every history sweep, and reconnects the BLE link if the band stays silent after `--live-max-restarts` attempts (default 5, env `HUME_BRIDGE_LIVE_RESTARTS`) or if CoreBluetooth reports a disconnect. `/api/status` exposes `live_frame_age_s` and `live_restarts` for diagnosis; the bridge logs each re-arm to `~/.hume-bridge/bridge.out.log`. Zero-HR frames (off-wrist/warm-up) are still not stored as readings.
+
 ## Remote access / keeping it up
 
 The bridge is a LaunchAgent (`com.hume.local-bridge` by default). It starts when you log in; the script runs it under `caffeinate -i -s`, which prevents idle sleep while the agent is running. The Mac must be awake and logged in for the collector to be reachable. If the Mac reboots or you log out, the agent starts at the next login; for always-on access enable auto-login, or install the bridge as a boot LaunchDaemon (or use a process that keeps the Mac awake/logged in). The Tailscale Serve route on 8443 → 127.0.0.1:8765 must remain configured; check `tailscale serve status`. The app now saves the collector URL/token/mode and auto-connects in Collector mode; use the Tailscale HTTPS URL, not the LAN IP, when away. The band must be held by the bridge (one central); if the bridge loses the band, it shows `no-band` and the app's collector status reflects it.
@@ -54,6 +58,7 @@ The bridge keeps running for live data; the CLI can collect/archive. The databas
 ## Verification / limits
 
 - `tests/test_protocol.py`: 31/31 pass — framing, checksums, BCD timestamps, every record layout (HR/HRV/SpO2/temp/totals/sleep), and the metrics layer, all against synthetic frames built to the documented protocol.
+- `tests/test_live_watchdog.py`: 10/10 pass — collector re-arms the live stream on silence, resumes it after history sweeps, and handles a silent BLE disconnect (fake band, no hardware).
 - Pipeline verified end-to-end with `humectl seed-demo` (synthetic data, clearly labelled): DB → metrics → report → HTTP API → dashboard.
 - The protocol was verified against a real Hume Band V2 by the upstream author; the bridge/app have been used with real hardware (live HR, etc.). Firmware differences are possible on V1/2.0. Raw PPG returns zeros on V2; live is ~2 Hz; band history is ~4–5 days.
 - Blood pressure is the band's cuffless optical estimate, not a cuff measurement; the docs note it has not been confirmed against a cuff. It is not medical advice. The recovery heuristic is transparent weights, not clinical.

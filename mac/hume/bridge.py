@@ -68,11 +68,14 @@ def now_iso() -> str:
 
 class Bridge:
     def __init__(self, store: Store, token: str, types: list[str],
-                 history_sync: float) -> None:
+                 history_sync: float, live_idle: float = 6.0,
+                 live_max_restarts: int = 5) -> None:
         self.store = store
         self.token = token
         self.types = types
         self.history_sync = history_sync
+        self.live_idle = live_idle
+        self.live_max_restarts = live_max_restarts
         self.clients: set[WebSocket] = set()
         self.stop = asyncio.Event()
         self.address: str | None = None
@@ -81,6 +84,14 @@ class Bridge:
         self.last_error: str | None = None
         self.started = time.monotonic()
         self.state = "starting"
+        self.live_restarts = 0
+        self.last_frame_at: float | None = None  # monotonic; any 0x28 frame
+        self.last_frame_iso: str | None = None
+
+    def frame_age_s(self) -> float | None:
+        if self.last_frame_at is None:
+            return None
+        return round(time.monotonic() - self.last_frame_at, 1)
 
     async def broadcast(self, payload: dict[str, Any]) -> None:
         if not self.clients:
@@ -104,6 +115,8 @@ class Bridge:
             "clients": len(self.clients),
             "last_live": self.last_live,
             "last_error": self.last_error,
+            "live_frame_age_s": self.frame_age_s(),
+            "live_restarts": self.live_restarts,
             "detail": detail,
         })
 
@@ -117,12 +130,24 @@ class Bridge:
                 await self.broadcast({"type": "error", "where": htype, "message": self.last_error})
         return total
 
-    async def run_session(self, client: BleakClient) -> None:
+    async def run_session(self, client: BleakClient,
+                          disconnected: asyncio.Event) -> None:
+        """Hold one BLE connection: archive history and keep 0x28 live flowing.
+
+        The firmware stops pushing the heart stream on its own (and history
+        sweeps interrupt it), so a single start command is not enough. Watch
+        for silence, re-arm the measurement, and reconnect if the band stays
+        quiet or the link drops.
+        """
         session = BandSession(client, self.store, self.stop)
         await session.setup()
         self.state = "connected"
         self.address = client.address
+        self.live_restarts = 0
+        self.last_frame_at = None
+        self.last_frame_iso = None
         await self.broadcast_status("connected")
+        print(f"HumeBridge: connected to {client.address}", flush=True)
 
         pct = await session.read_battery()
         if pct is not None:
@@ -134,34 +159,66 @@ class Bridge:
         await self.sync_all(session)
         await self.broadcast_status("history archived; starting live")
 
-        # Continuous heart stream: 0x28 type=2 start=1. Stop with start=0.
-        await session.send(frame(OP_MEASUREMENT_WITH_TYPE, 2, 1))
+        async def start_live() -> None:
+            # Continuous heart stream: 0x28 type=2 start=1. Stop with start=0.
+            await session.send(frame(OP_MEASUREMENT_WITH_TYPE, 2, 1))
+            self.last_frame_at = time.monotonic()
+            print("HumeBridge: live measurement armed", flush=True)
+
+        async def stop_live() -> None:
+            try:
+                await session.send(frame(OP_MEASUREMENT_WITH_TYPE, 2, 0))
+            except Exception:
+                pass
+
+        await start_live()
         measuring = True
         last_sync = time.monotonic()
-        last_error_log = 0.0
-
         try:
             while not self.stop.is_set():
+                # CoreBluetooth can drop the link without raising anything in
+                # this loop; without this check we would report "connected"
+                # forever while the inbox stays empty.
+                if disconnected.is_set() or not client.is_connected:
+                    self.last_error = "BLE link lost"
+                    await self.broadcast_status(self.last_error)
+                    break
                 now = time.monotonic()
                 if now - last_sync >= self.history_sync:
-                    # Pause live during the sweep, then resume.
+                    # Pause live during the sweep, then resume unconditionally.
                     if measuring:
-                        await session.send(frame(OP_MEASUREMENT_WITH_TYPE, 2, 0))
+                        await stop_live()
                         measuring = False
                     await self.sync_all(session)
                     last_sync = time.monotonic()
-                    if measuring:
-                        await session.send(frame(OP_MEASUREMENT_WITH_TYPE, 2, 1))
-                        measuring = True
-                    await self.broadcast_status("history sweep complete")
+                    await start_live()
+                    measuring = True
+                    await self.broadcast_status("history sweep complete; live resumed")
                     continue
 
                 try:
-                    data = await asyncio.wait_for(session.inbox.get(), timeout=0.5)
+                    # Poll often enough to notice the stream going quiet.
+                    poll = min(1.0, max(0.05, self.live_idle / 2))
+                    data = await asyncio.wait_for(session.inbox.get(), timeout=poll)
                 except asyncio.TimeoutError:
+                    idle = now - (self.last_frame_at or now)
+                    if idle >= self.live_idle:
+                        if self.live_restarts >= self.live_max_restarts:
+                            self.last_error = "live stream stalled; reconnecting"
+                            await self.broadcast_status(self.last_error)
+                            print("HumeBridge: live stream stalled; reconnecting", flush=True)
+                            break
+                        self.live_restarts += 1
+                        print(f"HumeBridge: live idle {idle:.1f}s; "
+                              f"re-arming measurement (#{self.live_restarts})", flush=True)
+                        await start_live()
+                        await self.broadcast_status("restarting live measurement")
                     continue
                 if not data or data[0] != OP_MEASUREMENT_WITH_TYPE or len(data) < 10:
                     continue
+                self.last_frame_at = time.monotonic()
+                self.last_frame_iso = now_iso()
+                self.live_restarts = 0
                 rec = decode(data)
                 if rec.get("hr"):
                     self.last_live = rec
@@ -178,11 +235,8 @@ class Bridge:
                         "temp_c": rec.get("temp_c"),
                     })
         finally:
-            if measuring:
-                try:
-                    await session.send(frame(OP_MEASUREMENT_WITH_TYPE, 2, 0))
-                except Exception:
-                    pass
+            if measuring and not disconnected.is_set():
+                await stop_live()
             self.state = "disconnected"
             await self.broadcast_status("session ended")
 
@@ -239,8 +293,16 @@ async def collector(settings: argparse.Namespace, store: Store, bridge: Bridge) 
             bridge.state = "connecting"
             bridge.last_error = None
             await bridge.broadcast_status(f"connecting to {address}")
-            async with BleakClient(address, timeout=settings.connect_timeout) as client:
-                await bridge.run_session(client)
+            disconnected = asyncio.Event()
+            loop = asyncio.get_running_loop()
+
+            def on_disconnect(_client=None):
+                # bleak calls this from its own event/callback thread.
+                loop.call_soon_threadsafe(disconnected.set)
+
+            async with BleakClient(address, disconnected_callback=on_disconnect,
+                                   timeout=settings.connect_timeout) as client:
+                await bridge.run_session(client, disconnected)
             backoff = 5
         except asyncio.CancelledError:
             break
@@ -302,6 +364,8 @@ async def status(_=Depends(verify_token)):
         "last_error": BRIDGE.last_error,
         "uptime_s": round(time.monotonic() - BRIDGE.started, 1),
         "types": BRIDGE.types,
+        "live_frame_age_s": BRIDGE.frame_age_s(),
+        "live_restarts": BRIDGE.live_restarts,
     }
 
 
@@ -368,6 +432,8 @@ async def websocket(websocket: WebSocket):
             "clients": len(BRIDGE.clients),
             "last_live": BRIDGE.last_live,
             "last_error": BRIDGE.last_error,
+            "live_frame_age_s": BRIDGE.frame_age_s(),
+            "live_restarts": BRIDGE.live_restarts,
         }))
         while True:
             msg = await websocket.receive_text()
@@ -394,6 +460,12 @@ def main() -> int:
     parser.add_argument("--scan-seconds", type=float, default=12.0)
     parser.add_argument("--scan-interval", type=float, default=30.0)
     parser.add_argument("--connect-timeout", type=float, default=20.0)
+    parser.add_argument("--live-idle", type=float,
+                        default=float(os.environ.get("HUME_BRIDGE_LIVE_IDLE", "6")),
+                        help="seconds of 0x28 silence before re-arming live measurement")
+    parser.add_argument("--live-max-restarts", type=int,
+                        default=int(os.environ.get("HUME_BRIDGE_LIVE_RESTARTS", "5")),
+                        help="consecutive failed re-arms before reconnecting")
     args = parser.parse_args()
     if not args.token:
         print("HumeBridge: --token or HUME_BRIDGE_TOKEN is required", file=sys.stderr)
@@ -401,7 +473,9 @@ def main() -> int:
     global BRIDGE, ARGS
     ARGS = args
     store = Store(Path(args.db))
-    BRIDGE = Bridge(store, args.token, args.types, args.history_sync)
+    BRIDGE = Bridge(store, args.token, args.types, args.history_sync,
+                    live_idle=args.live_idle,
+                    live_max_restarts=args.live_max_restarts)
     print(f"HumeBridge on {args.host}:{args.port} db={args.db} types={args.types}", flush=True)
     uvicorn.run(app, host=args.host, port=args.port, log_level="info")
     return 0
