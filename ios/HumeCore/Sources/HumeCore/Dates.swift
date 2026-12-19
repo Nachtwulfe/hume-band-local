@@ -57,4 +57,21 @@ public enum HumeDate {
         String(format: "%04d-%02d-%02dT%02d:%02d:%02d",
                year, month, day, hour, minute, second)
     }
+
+    /// Parse a naive "yyyy-MM-ddTHH:mm:ss" band timestamp as a UTC-wall-clock
+    /// Date (the band stores local clock time with no timezone).
+    public static func parseTimestamp(_ value: String) -> Date? {
+        let halves = value.split(separator: "T", omittingEmptySubsequences: false)
+        guard halves.count == 2, let d = parts(String(halves[0])) else { return nil }
+        let t = halves[1].split(separator: ":", omittingEmptySubsequences: false)
+        guard t.count >= 2, let h = Int(t[0]), let m = Int(t[1]) else { return nil }
+        let s = t.count > 2 ? Int(t[2]) ?? 0 : 0
+        return date(year: d.year, month: d.month, day: d.day, hour: h, minute: m, second: s)
+    }
+
+    /// Wall-clock "HH:MM" for a band timestamp-derived Date.
+    public static func clock(_ date: Date) -> String {
+        let c = calendar.dateComponents([.hour, .minute], from: date)
+        return String(format: "%02d:%02d", c.hour ?? 0, c.minute ?? 0)
+    }
 }

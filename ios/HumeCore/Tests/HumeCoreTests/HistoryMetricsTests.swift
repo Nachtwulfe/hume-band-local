@@ -177,6 +177,19 @@ final class HistoryMetricsTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(daily.heartRateMean), 64.0, accuracy: 0.01)
     }
 
+    func testSleepBlockTimesUseRecordedTimestamps() throws {
+        let p = parts("2026-12-11")
+        let a = TestRecordFactory.sleepBlock(stages: [1, 2], year: p.year, month: p.month,
+                                             day: p.day, hour: 23, minute: 15)
+        let b = TestRecordFactory.sleepBlock(stages: [2, 3], year: p.year, month: p.month,
+                                             day: p.day, hour: 23, minute: 55)
+        let records = [a, b].compactMap { SleepDecoder.records($0).first }
+        let window = HistoryMetrics.sleepBlockTimes(records, day: "2026-12-11")
+        XCTAssertEqual(window?.first, "23:15")
+        XCTAssertEqual(window?.last, "23:55")
+        XCTAssertNil(HistoryMetrics.sleepBlockTimes(records, day: "2026-12-10"))
+    }
+
     func testDailyStepsUsesFreshDetailedRecordsWhenTotalIsStale() throws {
         // The band's in-progress 0x51 total can be stale; 0x52 records are fresher.
         let stale = totals("2026-12-11", steps: 11)

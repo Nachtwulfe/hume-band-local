@@ -41,6 +41,16 @@ public enum HistoryMetrics {
         return nights.values.sorted { $0.date > $1.date }
     }
 
+    /// Wall-clock times of the first and last sleep block recorded for a night.
+    /// Facts from the band's own timestamps, not inferred bed/wake times.
+    public static func sleepBlockTimes(_ records: [HistoryRecord], day: String) -> (first: String, last: String)? {
+        let times = records
+            .filter { $0.kind == .sleep && HumeDate.dayPrefix($0.timestamp) == day }
+            .compactMap { HumeDate.parseTimestamp($0.timestamp) }
+        guard let first = times.min(), let last = times.max() else { return nil }
+        return (HumeDate.clock(first), HumeDate.clock(last))
+    }
+
     // MARK: - Daily rollup
 
     public static func daily(_ records: [HistoryRecord], day: String) -> DailySummary {
