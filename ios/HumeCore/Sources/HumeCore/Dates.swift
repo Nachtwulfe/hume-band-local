@@ -69,6 +69,12 @@ public enum HumeDate {
         return date(year: d.year, month: d.month, day: d.day, hour: h, minute: m, second: s)
     }
 
+    /// Drop seconds so stage blocks whose headers differ only by seconds can be
+    /// aligned to the same per-minute timeline.
+    public static func floorToMinute(_ date: Date) -> Date? {
+        calendar.dateInterval(of: .minute, for: date)?.start
+    }
+
     /// Wall-clock "HH:MM" for a band timestamp-derived Date.
     public static func clock(_ date: Date) -> String {
         let c = calendar.dateComponents([.hour, .minute], from: date)

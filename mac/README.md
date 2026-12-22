@@ -7,7 +7,7 @@ This folder is the optional collector side of the project. The iPhone app can re
 - A computer with Bluetooth: macOS has one built in; Linux needs BlueZ and a USB BLE dongle if it has no adapter. Python 3.12 is recommended.
 - A Hume Band (J2208 / 2301B / X3B / "Hume Band V2").
 - **One central only.** Force-quit the vendor Hume app (and turn off its Bluetooth) before using the bridge. Don't run the bridge and the iPhone app's Direct BLE at the same time — the band can be held by only one central. The app's Today screen warns about this too.
-- The bridge reads HR/HRV/SpO2/skin temperature/sleep/steps and the band's cuffless blood-pressure estimate. Blood pressure is an optical estimate, not a cuff measurement, and is not medical advice. Firmware limits: raw PPG returns zeros on V2 firmware; the live channel is ~2 Hz; the band itself keeps ~4–5 days of history.
+- The bridge reads HR/HRV/SpO2/skin temperature/sleep/steps and the band's cuffless blood-pressure estimate. The detailed sleep analysis (duration, awakenings, REM/stage breakdown) is computed in the iPhone app's `HumeCore` layer from the stored stage blocks, not by the collector's Python metrics; see [`docs/SLEEP.md`](../docs/SLEEP.md). Blood pressure is an optical estimate, not a cuff measurement, and is not medical advice. Firmware limits: raw PPG returns zeros on V2 firmware; the live channel is ~2 Hz; the band itself keeps ~4–5 days of history.
 
 ## Quick setup (macOS)
 

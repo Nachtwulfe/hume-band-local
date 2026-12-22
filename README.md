@@ -1,6 +1,6 @@
 # Hume Band — Local
 
-A local, no-subscription, no-cloud way to read a Hume Band on an iPhone, with an optional Mac/Linux collector bridge. The app reads the band's BLE data (HR, HRV, SpO2, skin temperature, sleep stages, steps/daily totals, and the band's cuffless blood-pressure estimate) and stores it on the phone. It computes sleep staging, HRV baselines, and a transparent recovery score. The optional bridge streams live data and serves history from a computer you own.
+A local, no-subscription, no-cloud way to read a Hume Band on an iPhone, with an optional Mac/Linux collector bridge. The app reads the band's BLE data (HR, HRV, SpO2, skin temperature, sleep stages, steps/daily totals, and the band's cuffless blood-pressure estimate) and stores it on the phone. It computes a detailed sleep analysis (duration, awakenings, REM/deep/light), HRV baselines, and a transparent recovery score. The optional bridge streams live data and serves history from a computer you own.
 
 The Hume Band protocol was reverse engineered and documented in [brendangooden/j2208-band-tools](https://github.com/brendangooden/j2208-band-tools) (MIT); that client is vendored unchanged under `mac/vendor/j2208-band-tools/`. The rest is the local value layer. Verified against a real Hume Band V2 (J2208 / 2301B / X3B). This is not medical advice; blood pressure is the band's cuffless optical estimate, not a cuff measurement.
 
@@ -11,9 +11,20 @@ The Hume Band protocol was reverse engineered and documented in [brendangooden/j
 - Optional: a Mac or Linux computer with Bluetooth for the collector. The iPhone app works standalone in Direct BLE mode without a computer.
 - The band can be connected to only one central at a time. Force-quit the vendor Hume app (and turn off its Bluetooth) before using the app, and don't run the Mac collector and Direct BLE at the same time.
 
+## What's new in 1.1 (build 2)
+
+The Sleep tab now answers the questions the old stage list didn't:
+
+- **How much sleep:** asleep duration, time in bed, efficiency, and a bar comparing the night to a 7h target; estimated fell-asleep/woke-up times and the band's recorded window.
+- **How often awake:** number of awakenings (wake-after-sleep-onset bouts), long awakenings (≥5 min), WASO minutes, longest awake bout and longest unbroken sleep stretch.
+- **REM & stages:** REM minutes, share of sleep, REM periods and time to first REM, plus deep/light/REM/awake bars, a hypnogram, typical-night averages over the last 14 nights and the per-night asleep trend.
+- **Accuracy:** the analysis rebuilds a chronological per-minute timeline from the `0x53` stage blocks and removes overlapping duplicate minutes that repeated syncs return (previously summed into inflated totals). The removed count is displayed.
+
+New `SleepAnalytics` in HumeCore with 15 unit tests (129 total); see [docs/SLEEP.md](docs/SLEEP.md) for definitions, derivation and caveats. Version/build were bumped to 1.1 / 2 and the build was installed on the developer's iPhone; the profile was refreshed (expires 2026-12-23). Recovery, Today and Insights are unchanged and still use the original summed `SleepNight` totals.
+
 ## Get the app onto a friend's iPhone
 
-This repository is source. The build in the project is signed with a free development profile for one iPhone only (the developer's), expiring 2026-12-22, so it cannot be installed on another phone as-is. Choose one:
+This repository is source. A device build is signed with a free development profile for one iPhone only (the developer's), expiring about a week after it is built (the installed 1.1 / build 2 profile expires 2026-12-23), so it cannot be installed on another phone as-is. Choose one:
 
 1. **Friend builds it on their own iPhone** (cheapest; a free Apple ID is enough for their own device). They need a Mac with Xcode 26.x (or a cloud macOS build) and their own Apple ID. Open `ios/Hume.xcodeproj`, select the Hume target, enable automatic signing, choose their team, change the bundle identifier to a unique one (e.g. `com.theirname.hume`), connect/trust their iPhone, and build/run. Free profiles may expire in about a week; rebuild/reinstall when prompted. A paid Apple Developer Program ($99/year) gives longer profiles and TestFlight/Ad Hoc. See `docs/DISTRIBUTING.md`, Option A.
 2. **One-step install via TestFlight/Ad Hoc** (requires a paid Apple Developer Program). The account holder archives/uploads the app, adds the friend as a tester (TestFlight) or registers their device UDID (Ad Hoc), and shares a link/.ipa. The friend installs without a Mac. See `docs/DISTRIBUTING.md`, Option B. The repo does not include signing credentials; this is done by the account holder.
@@ -28,7 +39,7 @@ If you're sharing with a friend, send them this link and tell them to read this 
 1. Open Hume. Turn on Bluetooth, charge/put the band on, and make sure the vendor Hume app is closed/its Bluetooth off.
 2. Tap **Scan for Hume band** (or the connect card) and wait. The band should appear; tap it.
 3. Wait for **Connected**/live HR. If it says "setting up," give it a few seconds. Wear the band; it may take a moment for a reading.
-4. Data appears on Today/Insights/Sleep/History and is stored on the phone. No account/cloud.
+4. Data appears on Today/Insights/Sleep/History and is stored on the phone. On Sleep, pick a night to see how long you slept, how often you woke, and your REM/deep/light breakdown. No account/cloud.
 5. If it doesn't connect, see [Troubleshooting](#troubleshooting). The usual causes are another central holding the band (vendor app/collector), Bluetooth/range, or a stale saved band (tap **Forget saved band** and scan again).
 
 ## Optional: Mac/Linux collector
@@ -51,13 +62,14 @@ Requirements: Xcode 26.x (the project uses Swift 6.2 tools; tested with Xcode 26
    ```
    The script builds the Hume scheme to `/tmp/hume-build` by default. For a device build, set `DESTINATION='platform=iOS,id=YOUR_UDID'`, `DEVELOPMENT_TEAM=YOUR_TEAM_ID`, and `PRODUCT_BUNDLE_IDENTIFIER=com.yourname.hume`; for a generic build, leave the destination as `generic/platform=iOS`. See the script for details. The script does not sign for distribution; use Xcode/archive/export for TestFlight/Ad Hoc.
 
-Tests: `swift test` inside `ios/HumeCore` (114 HumeCore unit tests), and the protocol tests in `mac/tests/test_protocol.py` (see `mac/README.md` for the venv/deps). The protocol suite is 34/34; the HumeCore tests cover decoders/metrics, cuff calibration, °F conversion, in-progress step totals and sleep block times.
+Tests: `swift test` inside `ios/HumeCore` (129 HumeCore unit tests), and the protocol tests in `mac/tests/test_protocol.py` (see `mac/README.md` for the venv/deps). The protocol suite is 34/34; the HumeCore tests cover decoders/metrics, cuff calibration, °F conversion, in-progress step totals, sleep block times and the new sleep analytics (15 tests).
 
 ## Project layout
 
 - `ios/` — Xcode project, app target (`Hume/`), and the `HumeCore` Swift package (models, decoders, history/metrics, tests). The app target uses the local package.
 - `mac/` — optional collector: `hume/bridge.py`, `metrics.py`, `dashboard.py`, `static/`, `humectl`, `install-bridge.sh`, requirements, tests, and the vendored `j2208-band-tools` (MIT).
 - `docs/DISTRIBUTING.md` — install/sign/distribution options, including the free/paid account limits and TestFlight/Ad Hoc.
+- `docs/SLEEP.md` — what the Sleep tab computes, how the per-minute timeline is built, definitions and caveats.
 - `mac/README.md` — collector setup/use/verification/legal.
 
 ## Verification and limits
@@ -71,7 +83,7 @@ Tests: `swift test` inside `ios/HumeCore` (114 HumeCore unit tests), and the pro
 - History is limited by what the band/collector has stored (the band itself keeps ~4–5 days); the Mac collector can archive more if it runs.
 - Steps for the current day are shown on Today and in History/Insights. The band's cumulative daily total (0x51) can be stale while the day is in progress, so the app and collector use the larger of that total and the sum of the detailed 0x52 step records (they match exactly on completed days).
 - Battery level appears in the Today header, the metrics grid, Settings, and the collector dashboard. The collector keeps the last known reading across restarts; the app persists it locally and prompts to charge at ≤25% (alert at ≤15%).
-- The Sleep tab lists every recorded night (from the band's per-minute stage blocks) with asleep/awake/efficiency, stage breakdown, hypnogram, the band's recorded block times, and a per-night asleep trend. Empty state reports how many history records are stored and how to pull more.
+- The Sleep tab answers **how much sleep**, **how often awake**, and **REM/deep/light** for each night: asleep duration, time in bed and efficiency with a 7h comparison, estimated fell-asleep/woke-up and recorded window, awake-bout count (WASO), long awakenings, longest unbroken sleep, REM minutes/share/periods/latency, stage bars, hypnogram, typical-night averages and a per-night asleep trend. It rebuilds a chronological per-minute timeline from the band's `0x53` blocks and de-duplicates the overlapping copies that repeated syncs return (the removed minutes are shown on the card), which otherwise inflate sleep totals. See [docs/SLEEP.md](docs/SLEEP.md) for every definition, derivation and caveat. Recovery/Today/Insights still use the original summed `SleepNight` totals; the Sleep tab uses the de-duplicated timeline. Empty state reports how many history records are stored and how to pull more.
 
 ## Privacy, security, legal
 
@@ -89,7 +101,7 @@ Tests: `swift test` inside `ios/HumeCore` (114 HumeCore unit tests), and the pro
 - **Collector connected but no live values for a while:** the collector now re-arms the band's 0x28 heart stream whenever it goes quiet, resumes it after each history sweep, and reconnects if the BLE link drops silently; check `/api/status` for `live_frame_age_s` and `live_restarts`. If it still stalls, restart the bridge (e.g. `launchctl kickstart -k gui/$(id -u)/com.elrik.hume-bridge`) and let the app reconnect. Wear the band/touch it if it may be off-wrist/asleep.
 - **"The collector isn't holding the band" / `no-band`:** another central has the band's one BLE connection (vendor Hume app, or the iPhone app in Direct mode). Older app builds auto-connected to the remembered band on Bluetooth power-on and auto-reconnected after a disconnect even in Collector mode, stealing it from the bridge; the app now skips both in Collector mode and clears the warning once the collector reconnects. Force-quit the vendor app, keep Hume in Collector mode, and check `/api/status` for `state` and `live_frame_age_s`.
 - **App crashes:** force-quit/reopen; rebuild from the latest source; check the console/log. The repo includes fixes for the collector WebSocket scheme, token/URL trimming, and the BLE connect path.
-- **Free profile expires / app stops opening:** rebuild/reinstall with Xcode (your team/device) or use a paid account/TestFlight/Ad Hoc for a longer-lived install. The current profile is device-only and expires 2026-12-22.
+- **Free profile expires / app stops opening:** rebuild/reinstall with Xcode (your team/device) or use a paid account/TestFlight/Ad Hoc for a longer-lived install. Every rebuild with `-allowProvisioningUpdates` refreshes the device-only profile for about another week; the current installed profile expires 2026-12-23.
 - **Older iPhone than iOS 18:** the repo's deployment target is iOS 18; lower it in Xcode (Debug/Release) and rebuild if you need to support an older OS, then test. The app may use newer APIs/behaviors; check.
 
 ## License
