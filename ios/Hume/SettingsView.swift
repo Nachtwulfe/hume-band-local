@@ -12,6 +12,7 @@ struct SettingsView: View {
             VStack(alignment: .leading, spacing: 14) {
                 header
                 modeCard
+                CollectorStatusCard()
                 directCard
                 collectorCard
                 calibrationCard
@@ -60,7 +61,7 @@ struct SettingsView: View {
                 Text("Connection mode").font(Theme.ui(16, .semibold)).foregroundStyle(Theme.text)
                 Picker("Mode", selection: Binding(get: { app.mode }, set: { app.setMode($0) })) {
                     ForEach(AppModel.Mode.allCases) { mode in
-                        Text(mode.rawValue).tag(mode)
+                        Text(mode.label).tag(mode)
                     }
                 }
                 .pickerStyle(.segmented)
@@ -83,9 +84,9 @@ struct SettingsView: View {
 
     private var modeDescription: String {
         switch app.mode {
-        case .auto: return "Auto tries direct BLE first; if no band is found and a collector is configured, it tries the collector. The last connected central owns the band."
-        case .direct: return "The phone connects directly to the band. Use this when the band and phone are together."
-        case .remote: return "The home collector owns the band and streams it to this phone. Use this when they are apart."
+        case .auto: return "Auto starts the on-iPhone collector and falls back to the home collector only if no band is found locally. The last connected central owns the band."
+        case .direct: return "On iPhone (formerly Direct BLE) is the collector: this phone holds the band, auto-connects on launch, keeps the ~2 Hz live stream alive and sweeps history every 30 minutes. No Mac or network needed."
+        case .remote: return "The home Mac collector owns the band and streams it to this phone. Use this when they are apart; the phone releases its BLE central in this mode."
         }
     }
 
@@ -118,8 +119,9 @@ struct SettingsView: View {
     private var directCard: some View {
         Card {
             VStack(alignment: .leading, spacing: 10) {
-                Text("Direct BLE").font(Theme.ui(16, .semibold)).foregroundStyle(Theme.text)
-                Text("Only one app or collector can hold the band at a time.").font(Theme.ui(11)).foregroundStyle(Theme.mute)
+                Text("On-iPhone collector").font(Theme.ui(16, .semibold)).foregroundStyle(Theme.text)
+                Text("The collector runs inside this app. Only one app or collector can hold the band at a time — if the Mac bridge holds it, stop that bridge first.")
+                    .font(Theme.ui(11)).foregroundStyle(Theme.mute)
                 HStack {
                     PrimaryButton(title: "Scan for band") { app.startDirectScan() }
                     SecondaryButton(title: "Disconnect") { app.disconnect() }

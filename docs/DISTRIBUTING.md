@@ -1,6 +1,6 @@
 # Getting the app onto another iPhone
 
-The repository is source. The build in the project is signed with a free development profile for one iPhone only and expires 2026-12-22, so it cannot be installed on another phone as-is. The options below depend on who holds an Apple Developer account and what the friend has available.
+The repository is source. The build in the project is signed with a free development profile for one iPhone only and expires 2027-01-07, so it cannot be installed on another phone as-is. The options below depend on who holds an Apple Developer account and what the friend has available.
 
 The app also needs **the friend's own Hume Band** (J2208 / 2301B / X3B). The repo/app does not include a band, and the app cannot use someone else's band remotely unless the friend runs their own collector (optional).
 
@@ -40,7 +40,7 @@ The app's bundle ID/team: if the paid account is the original account, `com.elri
 
 ## Option C — Free account only / sideloading
 
-With the current free development profile, the account holder can build/run on their own devices (the included profile is limited to one iPhone and expires 2026-12-22), but cannot install that build on the friend's phone. Options:
+With the current free development profile, the account holder can build/run on their own devices (the included profile is limited to one iPhone and expires 2027-01-07), but cannot install that build on the friend's phone. Options:
 
 - The friend builds Option A on their own device with their own free Apple ID.
 - A sideloading tool (AltStore, Sideloadly, etc.) with the friend's own Apple ID can sign/re-sign an `.ipa` for their own device. This requires a computer/device, the friend's Apple ID, and re-signing about every 7 days (refresh), and it is not a public distribution channel. The repo has no prebuilt signed `.ipa`; the friend/account holder builds or exports one. Check the tool's terms/limits and Apple's rules; this is not the recommended path for sharing an app with someone else.

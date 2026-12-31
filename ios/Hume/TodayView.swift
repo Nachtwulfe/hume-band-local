@@ -50,7 +50,7 @@ struct TodayView: View {
     private var sourceText: String {
         if app.demo { return "Demo · synthetic data" }
         if app.liveSource == "Collector" { return "Live · via HumeBridge" }
-        if app.liveSource == "Band" { return "Live · direct BLE" }
+        if app.liveSource == "Band" { return "Live · on-iPhone collector" }
         return app.isConnected ? "Connected" : "Not connected"
     }
 
@@ -106,7 +106,7 @@ struct TodayView: View {
         Card {
             VStack(alignment: .leading, spacing: 10) {
                 Text("Connect your band").font(Theme.ui(18, .semibold)).foregroundStyle(Theme.text)
-                Text("The band must not be connected to another app. If it is at home and you are away, use Settings → Collector instead.").font(Theme.ui(12)).foregroundStyle(Theme.mute)
+                Text("The on-iPhone collector connects directly. The band must not be held by another app or the Mac bridge. If the band is at home and you are away, use Settings → Collector instead.").font(Theme.ui(12)).foregroundStyle(Theme.mute)
                 PrimaryButton(title: "Scan for Hume band") { app.startDirectScan() }
                 if app.found.isEmpty {
                     Text(app.statusText).font(Theme.ui(11)).foregroundStyle(Theme.mute)
@@ -189,10 +189,12 @@ struct TodayView: View {
                 SparkLine(values: sparkValues, color: Theme.cyan)
                     .padding(.top, 4)
                 HStack {
-                    Text("Source: \(app.liveSource)")
-                        .font(Theme.mono(10)).foregroundStyle(Theme.mute)
+                    Text("Source: \(app.liveSource)").font(Theme.mono(10)).foregroundStyle(Theme.mute)
                     Spacer()
-                    Text("Type 28 · ~2 Hz")
+                    Text("Type 28 · ~2 Hz").font(Theme.mono(10)).foregroundStyle(Theme.mute)
+                }
+                if app.mode != .remote {
+                    Text("Collector · frame \(app.collectorStatus.frameAgeText) · \(app.collectorStatus.restarts) restarts · \(app.collectorStatus.sweeps) sweeps")
                         .font(Theme.mono(10)).foregroundStyle(Theme.mute)
                 }
             }
@@ -278,7 +280,7 @@ struct TodayView: View {
                         Text("Syncing \(app.syncLabel)...").font(Theme.ui(11)).foregroundStyle(Theme.mute)
                     }
                 }
-                Text("History is limited by the band's own retention (roughly 4-5 days). The collector can archive what it syncs.")
+                Text("The on-iPhone collector sweeps history every 30 minutes while connected, so this phone archives records the band later drops (band retention is roughly 4-5 days).")
                     .font(Theme.ui(10)).foregroundStyle(Theme.mute)
             }
         }
@@ -308,9 +310,9 @@ struct TodayView: View {
 
     private var footer: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("All data stays on this phone. The collector, if used, runs on your home Mac and stores its own archive.")
+            Text("All data stays on this phone. The app is the collector: it holds the band, streams live values and archives history here; the optional Mac bridge has its own separate archive.")
                 .font(Theme.ui(10)).foregroundStyle(Theme.mute)
-            Text("Band history retention is about 4-5 days. Raw PPG/ECG are not implemented on this firmware. Blood pressure is an optical estimate, not medical advice.")
+            Text("The band keeps about 4-5 days of history; repeated sweeps on the phone preserve what the band later drops. Raw PPG/ECG are not implemented on this firmware. Blood pressure is an optical estimate, not medical advice.")
                 .font(Theme.ui(10)).foregroundStyle(Theme.mute)
         }
         .frame(maxWidth: .infinity, alignment: .leading)

@@ -61,17 +61,133 @@ struct BLEDevice: Identifiable, Equatable {
     var onNearby: (([BLEDevice]) -> Void)?
     var onScanState: ((Bool) -> Void)?
     var onLog: (([String]) -> Void)?
+    /// Telemetry for the collector that lives in the app on this iPhone.
+    var onCollectorStatus: ((LocalCollectorStatus) -> Void)?
+
+    // MARK: - On-iPhone collector state
+
+    private var watchdog = LiveStreamWatchdog()
+    private var watchdogTask: Task<Void, Never>?
+    private var sweepTask: Task<Void, Never>?
+    private var lastSweep: Date?
+    private var lastConnect: Date?
+    private var sweeps = 0
+    private var lastCollectorError: String?
+    private var collectorState = "idle"
+    /// Set only by the user's Pause/Resume control; the watchdog never fights it.
+    private var livePaused = false
+    private var lastStatusEmit = Date.distantPast
 
     override init() {
         super.init()
         central = CBCentralManager(delegate: self, queue: nil,
                                    options: [
-                                       CBCentralManagerOptionShowPowerAlertKey: true
+                                       CBCentralManagerOptionShowPowerAlertKey: true,
+                                       CBCentralManagerOptionRestoreIdentifierKey: Self.restoreID
                                    ])
         if let raw = UserDefaults.standard.string(forKey: Self.rememberedKey),
            let uuid = UUID(uuidString: raw) {
             _ = uuid
         }
+    }
+
+    /// Publish the same questions the Mac bridge's `/api/status` answers.
+    private func emitStatus(force: Bool = true) {
+        let now = Date()
+        if !force, now.timeIntervalSince(lastStatusEmit) < 0.5 { return }
+        lastStatusEmit = now
+        var status = LocalCollectorStatus()
+        status.state = collectorState
+        status.connected = peripheral?.state == .connected
+        status.paused = livePaused
+        status.deviceName = peripheral?.name ?? deviceName
+        status.liveFrameAge = watchdog.frameAge(at: now)
+        status.restarts = watchdog.restarts
+        status.reconnects = watchdog.reconnects
+        status.sweeps = sweeps
+        status.lastSweep = lastSweep
+        status.lastConnect = lastConnect
+        status.lastError = lastCollectorError
+        onCollectorStatus?(status)
+    }
+
+    /// Start the on-iPhone collector: own the band's single BLE central,
+    /// auto-connect to the remembered band, and keep live + history flowing.
+    func startCollector() {
+        autoScanEnabled = true
+        prepareForDirectUse()
+        collectorState = "starting"
+        lastCollectorError = nil
+        emitStatus()
+        guard let central, central.state == .poweredOn else {
+            collectorState = "waiting for Bluetooth"
+            emitStatus()
+            return
+        }
+        if let uuid = rememberedUUID,
+           let peripheral = central.retrievePeripherals(withIdentifiers: [uuid]).first {
+            connect(peripheral)
+        } else if !isScanning, peripheral?.state != .connected {
+            scan()
+        }
+    }
+
+    /// Hand the band back to another central (the Mac bridge or vendor app).
+    func stopCollector() {
+        autoScanEnabled = false
+        watchdogTask?.cancel()
+        watchdogTask = nil
+        sweepTask?.cancel()
+        sweepTask = nil
+        watchdog.noteDisconnected()
+        disconnect()
+        collectorState = "off (collector mode)"
+        emitStatus()
+    }
+
+    private func startCollectorLoops() {
+        watchdogTask?.cancel()
+        sweepTask?.cancel()
+        // The poll must scale with the idle threshold, or a compressed watchdog
+        // never fires inside its silence window.
+        let poll = watchdog.pollInterval
+        watchdogTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: UInt64(poll * 1_000_000_000))
+                guard let self, !Task.isCancelled else { return }
+                self.tickWatchdog()
+            }
+        }
+        sweepTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 60_000_000_000)
+                guard let self, !Task.isCancelled else { return }
+                guard self.autoScanEnabled,
+                      self.peripheral?.state == .connected,
+                      !self.isSyncing,
+                      CollectorTiming.sweepDue(now: Date(), lastSweep: self.lastSweep) else { continue }
+                self.log("collector: periodic history sweep due")
+                await self.pullAllHistory()
+            }
+        }
+    }
+
+    private func tickWatchdog() {
+        let connected = peripheral?.state == .connected
+        switch watchdog.evaluate(now: Date(), connected: connected,
+                                 syncing: isSyncing, paused: livePaused) {
+        case .none:
+            break
+        case .rearm:
+            rearmLive()
+        case .reconnect:
+            lastCollectorError = "Live stream silent after \(watchdog.restarts) restarts; reconnecting."
+            log("watchdog reconnect (silent link)")
+            // A silent OS-level drop can leave CoreBluetooth reporting connected.
+            if let peripheral { central?.cancelPeripheralConnection(peripheral) }
+            watchdog.noteDisconnected()
+        }
+        emitStatus()
     }
 
     private func log(_ message: String) {
@@ -84,7 +200,9 @@ struct BLEDevice: Identifiable, Equatable {
     private func set(_ state: LinkState, _ text: String, connected: Bool? = nil) {
         self.state = state
         statusText = text
+        collectorState = state.rawValue
         onStatus?(text, connected ?? (state == .connected))
+        emitStatus()
     }
 
     var rememberedUUID: UUID? {
@@ -186,6 +304,10 @@ struct BLEDevice: Identifiable, Equatable {
         manualDisconnect = true
         scanTask?.cancel()
         scanGeneration += 1
+        watchdogTask?.cancel()
+        watchdogTask = nil
+        sweepTask?.cancel()
+        sweepTask = nil
         isScanning = false
         onScanState?(false)
         stopLive()
@@ -194,6 +316,7 @@ struct BLEDevice: Identifiable, Equatable {
         currentKind = nil
         isSyncing = false
         syncLabel = ""
+        watchdog.noteDisconnected()
         if let peripheral {
             central?.cancelPeripheralConnection(peripheral)
         }
@@ -206,12 +329,31 @@ struct BLEDevice: Identifiable, Equatable {
 
     // MARK: - Live / history control
 
+    /// Send the `0x28` start command without changing the user's pause state.
+    /// The firmware can stop the optical measurement on its own timer; the
+    /// collector calls this whenever the stream goes quiet or a sweep ends.
+    private func rearmLive() {
+        guard !livePaused, peripheral?.state == .connected, writeChar != nil else { return }
+        write(Frame.packet(opcode: 0x28, 2, 1, 0, 0))
+        isLive = true
+        log("re-arm live (watchdog)")
+    }
+
     func startLive() {
         guard peripheral?.state == .connected, writeChar != nil else { return }
+        livePaused = false
         write(Frame.packet(opcode: 0x28, 2, 1, 0, 0))
         isLive = true
         liveFailures = 0
         log("start live (heart stream)")
+        emitStatus()
+    }
+
+    /// User-visible pause/resume on Today. A pause survives watchdog ticks.
+    func setLivePaused(_ paused: Bool) {
+        livePaused = paused
+        if paused { stopLive() } else { startLive() }
+        emitStatus()
     }
 
     func stopLive() {
@@ -229,7 +371,10 @@ struct BLEDevice: Identifiable, Equatable {
         guard historyTask == nil else { return }
         historyTask = Task { [weak self] in
             await self?.runHistory(kind)
+            await self?.finishSweep()
+            self?.historyTask = nil
         }
+        await historyTask?.value
     }
 
     func pullAllHistory() async {
@@ -241,7 +386,25 @@ struct BLEDevice: Identifiable, Equatable {
                 if self.currentKind != nil { break }
                 await self.runHistory(kind)
             }
+            await self.finishSweep()
+            self.historyTask = nil
         }
+        await historyTask?.value
+    }
+
+    /// A sweep always steals the measurement channel. Resume `0x28`
+    /// unconditionally here (not behind a flag the sweep just cleared), and
+    /// record the sweep so the periodic scheduler can time the next one.
+    private func finishSweep() async {
+        guard !Task.isCancelled, peripheral?.state == .connected else { return }
+        lastSweep = Date()
+        sweeps += 1
+        lastCollectorError = nil
+        log("collector: sweep \(sweeps) complete; resuming live")
+        if watchdog.sweepFinished(at: Date(), connected: true) == .rearm {
+            rearmLive()
+        }
+        emitStatus()
     }
 
     private func runHistory(_ kind: HistoryKind) async {
@@ -344,19 +507,16 @@ struct BLEDevice: Identifiable, Equatable {
     @objc func centralManagerDidUpdateState(_ central: CBCentralManager) {
         switch central.state {
         case .poweredOn:
-            set(.idle, "Bluetooth ready; scanning on demand")
-            // Collector mode must leave the band's single BLE central to the
-            // bridge: never auto-connect to the remembered peripheral here.
-            if autoScanEnabled, let uuid = rememberedUUID {
-                let peripherals = central.retrievePeripherals(withIdentifiers: [uuid])
-                if let peripheral = peripherals.first {
-                    connect(peripheral)
-                    return
-                }
+            set(.idle, "Bluetooth ready; on-iPhone collector active")
+            // Collector (remote) mode must leave the band's single BLE central to
+            // the bridge: never auto-connect to the remembered peripheral here.
+            guard autoScanEnabled else { return }
+            if let uuid = rememberedUUID,
+               let peripheral = central.retrievePeripherals(withIdentifiers: [uuid]).first {
+                connect(peripheral)
+                return
             }
-            if autoScanEnabled, found.isEmpty {
-                scan()
-            }
+            if found.isEmpty { scan() }
         case .poweredOff:
             set(.idle, "Bluetooth is off")
             isLive = false
@@ -364,6 +524,25 @@ struct BLEDevice: Identifiable, Equatable {
             set(.error, "Bluetooth unavailable")
         @unknown default:
             break
+        }
+    }
+
+    /// CoreBluetooth state restoration: without this delegate method, passing a
+    /// restore identifier aborts at launch with NSInternalInconsistencyException.
+    @objc(centralManager:willRestoreState:)
+    func centralManager(_ central: CBCentralManager, willRestoreState dict: [String: Any]) {
+        guard autoScanEnabled else { return }
+        let peripherals = dict[CBCentralManagerRestoredStatePeripheralsKey] as? [CBPeripheral] ?? []
+        guard let peripheral = peripherals.first else { return }
+        self.peripheral = peripheral
+        peripheral.delegate = self
+        rememberedUUID = peripheral.identifier
+        log("state restored: \(peripheral.name ?? "Hume band")")
+        if peripheral.state == .connected {
+            discover(on: peripheral)
+        } else {
+            collectorState = "restoring"
+            emitStatus()
         }
     }
 
@@ -405,6 +584,12 @@ struct BLEDevice: Identifiable, Equatable {
         currentKind = nil
         isSyncing = false
         syncLabel = ""
+        watchdogTask?.cancel()
+        watchdogTask = nil
+        sweepTask?.cancel()
+        sweepTask = nil
+        watchdog.noteDisconnected()
+        emitStatus()
         if !manualDisconnect, autoScanEnabled {
             reconnectAttempts += 1
             let delay = min(60, 3 * (1 << min(reconnectAttempts - 1, 5)))
@@ -445,7 +630,8 @@ struct BLEDevice: Identifiable, Equatable {
         scanGeneration += 1
         Task { [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
-            guard let self, !self.manualDisconnect, self.peripheral?.state != .connected else { return }
+            guard let self, !self.manualDisconnect, self.autoScanEnabled,
+                  self.peripheral?.state != .connected else { return }
             self.scan()
         }
     }
@@ -491,17 +677,22 @@ struct BLEDevice: Identifiable, Equatable {
         reconnectAttempts = 0
         peripheral.setNotifyValue(true, for: notifyCharacteristic)
         set(.connected, "Connected to \(peripheral.name ?? "Hume band")")
-        log("characteristics ready; starting live")
+        log("characteristics ready; starting on-iPhone collector")
+        lastConnect = Date()
+        lastCollectorError = nil
+        watchdog.noteConnected(at: Date())
+        startCollectorLoops()
         // Ask for firmware/version/battery; the responses are handled below.
         write(Frame.packet(opcode: 0x27))
         write(Frame.packet(opcode: 0x13))
         // Start live first, then archive history after a short settle.
         startLive()
         Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 1_200_000_000)
+            try? await Task.sleep(nanoseconds: UInt64(CollectorTiming.firstSweepDelay * 1_000_000_000))
             guard let self, self.peripheral?.state == .connected else { return }
             await self.pullAllHistory()
         }
+        emitStatus()
     }
 
     @objc(peripheral:didUpdateValueForCharacteristic:error:)
@@ -509,6 +700,13 @@ struct BLEDevice: Identifiable, Equatable {
         guard characteristic.uuid == Self.notifyUUID, let data = characteristic.value else {
             if let error { log("notify error \(error.localizedDescription)") }
             return
+        }
+        // Track every 0x28 notification as proof of a live link, separately from
+        // the last stored sample: off-wrist zeros and firmware rejections are
+        // still frames, and conflating them makes the watchdog re-arm mid-reading.
+        if data.first == 0x28 {
+            watchdog.noteFrame(at: Date())
+            emitStatus(force: false)
         }
         if let live = LiveMeasurement.decode(data) {
             lastLive = live

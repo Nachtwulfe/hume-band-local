@@ -9,6 +9,15 @@ final class AppModel: ObservableObject {
     enum Mode: String, CaseIterable, Identifiable {
         case auto = "Auto", direct = "Direct BLE", remote = "Collector"
         var id: String { rawValue }
+        /// The old "Direct BLE" mode is now the on-iPhone collector; the saved
+        /// raw value stays the same so an existing install keeps its mode.
+        var label: String {
+            switch self {
+            case .auto: return "Auto"
+            case .direct: return "On iPhone"
+            case .remote: return "Collector"
+            }
+        }
     }
 
     @Published var live: LiveMeasurement?
@@ -51,6 +60,8 @@ final class AppModel: ObservableObject {
     /// Last battery percentage reported by the band (direct or via collector).
     @Published var battery: Int?
     @Published var batteryUpdated: Date?
+    /// Telemetry from the collector running in this app (nil-free default).
+    @Published var collectorStatus = LocalCollectorStatus()
     @Published var bpCalibration: BloodPressureCalibration = AppModel.loadBPCalibration() {
         didSet { AppModel.saveBPCalibration(bpCalibration) }
     }
@@ -127,6 +138,13 @@ final class AppModel: ObservableObject {
             }
         }
         ble.onBattery = { [weak self] pct in self?.updateBattery(pct) }
+        ble.onCollectorStatus = { [weak self] status in
+            guard let self else { return }
+            var enriched = status
+            enriched.liveSamples = self.store.live.count
+            enriched.historyRecords = self.records.count
+            self.collectorStatus = enriched
+        }
 
         bridge.onLive = { [weak self] measurement in self?.applyLive(measurement, source: "Collector") }
         bridge.onStatus = { [weak self] state in
@@ -147,9 +165,15 @@ final class AppModel: ObservableObject {
         battery = store.battery
         refresh()
 
-        // Restore the saved collector connection on launch when Collector mode was selected.
-        if mode == .remote, !collectorURL.isEmpty, !collectorToken.isEmpty {
-            connectRemote()
+        // Start the on-iPhone collector automatically on launch, or hand the
+        // band's single central to the Mac bridge when Collector mode was saved.
+        if mode == .remote {
+            ble.stopCollector()
+            if !collectorURL.isEmpty, !collectorToken.isEmpty {
+                connectRemote()
+            }
+        } else {
+            ble.startCollector()
         }
     }
 
@@ -160,30 +184,33 @@ final class AppModel: ObservableObject {
         stopDemo()
         mode = .direct
         isManuallyDisconnected = false
-        ble.autoScanEnabled = true
-        ble.prepareForDirectUse()
-        ble.scan()
+        ble.startCollector()
+    }
+
+    /// Tear down and restart the phone's collector without leaving the app.
+    func restartLocalCollector() {
+        bridge.disconnect()
+        mode = .direct
+        isManuallyDisconnected = false
+        ble.stopCollector()
+        ble.startCollector()
+        statusText = "Restarting on-iPhone collector…"
     }
 
     func startAuto() {
         guard mode == .auto else { return }
         isManuallyDisconnected = false
-        ble.autoScanEnabled = true
-        ble.prepareForDirectUse()
-        if !isConnected && !isScanning { ble.scan() }
+        ble.startCollector()
     }
 
     func setMode(_ mode: Mode) {
         self.mode = mode
         switch mode {
-        case .auto:
-            ble.autoScanEnabled = true
-            ble.prepareForDirectUse()
-            if !isConnected && !isScanning { ble.scan() }
-        case .direct:
-            startDirectScan()
+        case .auto, .direct:
+            bridge.disconnect()
+            ble.startCollector()
         case .remote:
-            ble.autoScanEnabled = false
+            ble.stopCollector()
             guard !collectorURL.isEmpty, !collectorToken.isEmpty else {
                 statusText = "Collector not configured"
                 statusDetail = "Enter the collector URL and token."
@@ -217,8 +244,9 @@ final class AppModel: ObservableObject {
         stopDemo()
         mode = .remote
         isManuallyDisconnected = false
-        ble.autoScanEnabled = false
-        ble.disconnect()
+        // The Mac bridge must own the band's single central; stop every local
+        // auto-connect path (scan, Bluetooth power-on restore, reconnect).
+        ble.stopCollector()
         bridge.connect(urlString: collectorURL, token: collectorToken)
         statusText = "Connecting to collector…"
         Task { await refreshRemoteRecords() }
@@ -255,20 +283,16 @@ final class AppModel: ObservableObject {
     func syncHistory() async {
         if mode == .remote {
             await refreshRemoteRecords()
-        } else if ble.rememberedUUID != nil || !found.isEmpty {
+        } else {
             await ble.pullAllHistory()
         }
     }
 
     func toggleLive() {
         guard mode != .remote else { return }
-        if ble.isLive {
-            ble.stopLive()
-            isLive = false
-        } else {
-            ble.startLive()
-            isLive = true
-        }
+        let shouldPause = ble.isLive
+        ble.setLivePaused(shouldPause)
+        isLive = !shouldPause
     }
 
     // MARK: - Data
