@@ -166,6 +166,19 @@ struct BLEDevice: Identifiable, Equatable {
             startCollector()
             return
         }
+        // iOS freezes Task-based sweeps when the app is suspended. A sweep left
+        // in isSyncing would block live re-arms and future sweeps forever; drop
+        // the stalled transfer and put the live stream back first.
+        if isSyncing {
+            log("resume: clearing stalled history sweep")
+            historyTask?.cancel()
+            historyTask = nil
+            currentKind = nil
+            isSyncing = false
+            syncLabel = ""
+            onSync?(syncLabel, false)
+            drainInbox()
+        }
         watchdog.noteConnected(at: Date())
         startCollectorLoops()
         rearmLive()

@@ -204,7 +204,10 @@ final class AppModel: ObservableObject {
         })
         lifecycleObservers.append(nc.addObserver(forName: UIApplication.didBecomeActiveNotification,
                                                  object: nil, queue: .main) { [weak self] _ in
-            self?.setIdleTimer()
+            guard let self else { return }
+            self.setIdleTimer()
+            // Cold launch doesn't deliver willEnterForeground, so resume here.
+            if self.mode != .remote { self.ble.resumeCollector() }
         })
         setIdleTimer()
     }
