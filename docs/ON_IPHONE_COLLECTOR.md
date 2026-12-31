@@ -69,6 +69,17 @@ no network service is started and no data leaves the phone.
 Pausing live on Today sets an explicit user pause that the watchdog respects;
 resuming restarts `0x28` immediately.
 
+## Resume after suspension (verified hardware burst, foreground unverified)
+
+iOS freezes `Task`-based history sweeps while the app is suspended, leaving
+`isSyncing` set forever and blocking live re-arms and future sweeps. On
+`willEnterForeground`/`didBecomeActive`, `resumeCollector()` cancels the stalled
+transfer, clears sync state and inbox, restarts the loops and re-arms `0x28`.
+Cold launches do not deliver `willEnterForeground`, so the app also resumes on
+`didBecomeActive`. On-device `collector.log` proves the connect/start-live/
+sweep burst on every launch, and the stall (no `history done steps` past its
+120s deadline) once iOS suspends the process.
+
 ## Stale-connection recovery (verified on hardware)
 
 CoreBluetooth state restoration can hand back a peripheral stuck in
