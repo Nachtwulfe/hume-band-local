@@ -69,6 +69,21 @@ no network service is started and no data leaves the phone.
 Pausing live on Today sets an explicit user pause that the watchdog respects;
 resuming restarts `0x28` immediately.
 
+## Stale-connection recovery (verified on hardware)
+
+CoreBluetooth state restoration can hand back a peripheral stuck in
+`.connecting` with no `didConnect`/`didFailToConnect` ever arriving — the phone
+then looks connected to nothing while a Mac can still connect to the band fine.
+The collector supervises this: after 20 s in `.connecting` it cancels the cached
+connection, rescans, and auto-connects the best match with RSSI > -85 (no tap
+needed). Restoration branches are logged (`link held; rediscovering` vs
+`link down; reconnecting`), and service/characteristic discovery errors are
+logged. A finite background-execution window is renewed on every BLE
+notification so a history sweep is not frozen mid-transfer. These paths were
+observed in `collector.log` on the developer's iPhone: `connect hung >20s;
+canceling cached connection and rescanning` → `scan done: 1 Hume match(es)` →
+`connect FE1A...` → `connected`.
+
 ## Tests
 
 `cd ios/HumeCore && swift test` — 141 tests (129 baseline + 12 new).
