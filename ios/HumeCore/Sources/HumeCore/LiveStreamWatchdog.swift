@@ -27,7 +27,7 @@ public struct LiveStreamWatchdog: Sendable {
     private var lastFrame: Date?
     private var lastRearm: Date?
 
-    public init(idleThreshold: TimeInterval = 8, reconnectThreshold: TimeInterval? = nil) {
+    public init(idleThreshold: TimeInterval = 6, reconnectThreshold: TimeInterval? = nil) {
         self.idleThreshold = max(0.1, idleThreshold)
         self.reconnectThreshold = max(self.idleThreshold * 2, reconnectThreshold ?? self.idleThreshold * 6)
     }
@@ -62,6 +62,20 @@ public struct LiveStreamWatchdog: Sendable {
         restarts += 1
         lastRearm = now
         lastFrame = now
+        return .rearm
+    }
+
+    /// A history sweep owns the measurement channel, but a long sweep must not
+    /// leave the collector dark for minutes. Re-arm at a much slower cadence
+    /// during a sweep, and only when no frames have arrived in that window.
+    public mutating func evaluateDuringSweep(now: Date, connected: Bool,
+                                             paused: Bool = false,
+                                             threshold: TimeInterval = 20) -> Action {
+        guard connected, !paused, let frame = lastFrame,
+              now.timeIntervalSince(frame) >= threshold,
+              lastRearm.map({ now.timeIntervalSince($0) >= threshold }) ?? true else { return .none }
+        restarts += 1
+        lastRearm = now
         return .rearm
     }
 

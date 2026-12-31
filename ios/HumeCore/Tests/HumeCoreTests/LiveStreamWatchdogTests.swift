@@ -102,7 +102,22 @@ final class LiveStreamWatchdogTests: XCTestCase {
         XCTAssertLessThanOrEqual(w.pollInterval, 0.05)
         let normal = LiveStreamWatchdog()
         XCTAssertLessThanOrEqual(normal.pollInterval, normal.idleThreshold)
-        XCTAssertEqual(normal.idleThreshold, 8)
+        XCTAssertEqual(normal.idleThreshold, 6)
+    }
+
+    func testSweepKeepsALongSilenceFromGoingFullyDark() {
+        var w = compressed()
+        w.noteConnected(at: t0)
+        // A 20s sweep threshold applies even with a compressed idle threshold.
+        XCTAssertEqual(w.evaluateDuringSweep(now: t0 + 10, connected: true, threshold: 20), .none)
+        XCTAssertEqual(w.evaluateDuringSweep(now: t0 + 21, connected: true, threshold: 20), .rearm)
+        XCTAssertEqual(w.evaluateDuringSweep(now: t0 + 22, connected: true, threshold: 20), .none)
+        XCTAssertEqual(w.evaluateDuringSweep(now: t0 + 42, connected: true, threshold: 20), .rearm)
+        XCTAssertEqual(w.evaluateDuringSweep(now: t0 + 42, connected: false, threshold: 20), .none)
+        XCTAssertEqual(w.evaluateDuringSweep(now: t0 + 42, connected: true, paused: true, threshold: 20), .none)
+        XCTAssertEqual(w.restarts, 2)
+        w.noteFrame(at: t0 + 50)
+        XCTAssertEqual(w.evaluateDuringSweep(now: t0 + 55, connected: true, threshold: 20), .none)
     }
 
     func testHistorySweepCadence() {

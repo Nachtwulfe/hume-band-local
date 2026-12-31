@@ -16,12 +16,12 @@ The Hume Band protocol was reverse engineered and documented in [brendangooden/j
 The old "Direct BLE" mode connected once, started the `0x28` stream once and ran a single history sweep; the real collector lived on the Mac. **Settings → On iPhone** (the same saved mode, renamed) is now the collector:
 
 - Auto-connects on launch (and via CoreBluetooth state restoration), holding the band's one BLE central in real time.
-- A `LiveStreamWatchdog` keeps the ~2 Hz stream alive: re-arms `0x28` after 8 s of silence, resumes after every history sweep, and reconnects when repeated re-arms fail. Last-frame time is tracked separately from stored samples, so off-wrist zeros don't cause restarts.
+- A `LiveStreamWatchdog` keeps the ~2 Hz stream alive: re-arms `0x28` after 6 s of silence, resumes after every history sweep (and slowly during one), and reconnects when repeated re-arms fail. Last-frame time is tracked separately from stored samples, so off-wrist zeros don't cause restarts.
 - Full history sweeps every 30 minutes while connected, so the phone's archive outlives the band's ~4-5 day retention.
 - Collector telemetry in Settings and on Today (frame age, restarts, reconnects, sweeps, sample/row counts), matching the Mac bridge's `/api/status`.
-- All auto-connect paths are gated on the mode flag, so selecting the Mac Collector hands it the band cleanly.
+- All auto-connect paths are gated on the mode flag, so selecting the Mac Collector hands it the band cleanly. The idle timer is disabled while collecting, a finite background execution window is requested on backgrounding, and the loops/stream are re-armed on every foreground or CoreBluetooth state-restoration event. An on-device `collector.log` records connects, sweeps, re-arms and reconnects.
 
-No Mac, Tailscale, URL or token is needed for this mode. 11 new unit tests (140 total); see [docs/ON_IPHONE_COLLECTOR.md](docs/ON_IPHONE_COLLECTOR.md).
+No Mac, Tailscale, URL or token is needed for this mode. Leave Hume in the foreground for uninterrupted real-time data (iOS suspends app timers in the background). 12 new unit tests (141 total); see [docs/ON_IPHONE_COLLECTOR.md](docs/ON_IPHONE_COLLECTOR.md).
 
 ## What's new in 1.1 (build 2)
 
@@ -74,7 +74,7 @@ Requirements: Xcode 26.x (the project uses Swift 6.2 tools; tested with Xcode 26
    ```
    The script builds the Hume scheme to `/tmp/hume-build` by default. For a device build, set `DESTINATION='platform=iOS,id=YOUR_UDID'`, `DEVELOPMENT_TEAM=YOUR_TEAM_ID`, and `PRODUCT_BUNDLE_IDENTIFIER=com.yourname.hume`; for a generic build, leave the destination as `generic/platform=iOS`. See the script for details. The script does not sign for distribution; use Xcode/archive/export for TestFlight/Ad Hoc.
 
-Tests: `swift test` inside `ios/HumeCore` (140 HumeCore unit tests, including 11 for the live-stream watchdog and sweep cadence), and the protocol tests in `mac/tests/test_protocol.py` (see `mac/README.md` for the venv/deps). The protocol suite is 34/34; the HumeCore tests cover decoders/metrics, cuff calibration, °F conversion, in-progress step totals, sleep block times and the new sleep analytics (15 tests).
+Tests: `swift test` inside `ios/HumeCore` (141 HumeCore unit tests, including 12 for the live-stream watchdog and sweep cadence), and the protocol tests in `mac/tests/test_protocol.py` (see `mac/README.md` for the venv/deps). The protocol suite is 34/34; the HumeCore tests cover decoders/metrics, cuff calibration, °F conversion, in-progress step totals, sleep block times and the new sleep analytics (15 tests).
 
 ## Project layout
 
@@ -88,7 +88,7 @@ Tests: `swift test` inside `ios/HumeCore` (140 HumeCore unit tests, including 11
 ## Verification and limits
 
 - `mac/tests/test_protocol.py`: 31/31 pass — framing/checksums/BCD timestamps/record layouts/metrics on synthetic frames.
-- HumeCore unit tests: decoders, history accumulation/metrics, demo feed, and the live-stream watchdog / sweep cadence (11 tests with compressed timers).
+- HumeCore unit tests: decoders, history accumulation/metrics, demo feed, and the live-stream watchdog / sweep cadence (12 tests with compressed timers).
 - The on-iPhone collector auto-connects on launch, re-arms `0x28` on silence, resumes it after every sweep, sweeps history every 30 minutes, and exposes frame age/restart/sweep counts in the app (see `docs/ON_IPHONE_COLLECTOR.md`).
 - End-to-end pipeline verified with synthetic `humectl seed-demo` (DB → metrics → report → HTTP API → dashboard).
 - The protocol was verified against a real Hume Band V2 by the upstream author; the bridge/app have been used with real hardware (live HR, etc.). Firmware differences are possible (V1/2.0, raw PPG zeros on V2, live ~2 Hz, band history ~4–5 days).
@@ -109,7 +109,8 @@ Tests: `swift test` inside `ios/HumeCore` (140 HumeCore unit tests, including 11
 ## Troubleshooting
 
 - **Band not found / scan shows no Hume:** Bluetooth on; band charged/in range; vendor Hume app force-closed and its Bluetooth off; no other central holding the band (stop the Mac bridge or use On iPhone, not both); toggle Bluetooth/restart the app and the band; tap **Forget saved band** and scan again. Keep the band within a few feet. On iPhone mode auto-connects to the remembered band on launch, so "Scan for band" is only needed for a new/changed band.
-- **Connected but live values go stale:** the collector re-arms the `0x28` stream after 8 s of silence and after every history sweep; check Settings → On-iPhone collector for **Live frame** age and **Restarts**, and tap **Restart collector** if the age keeps growing. A paused stream (Today → Pause live) is explicit and won't be re-armed by the watchdog. Off-wrist zeros prove the link but are not stored as readings.
+- **Live stream stops when the app is backgrounded:** the collector holds the BLE link via CoreBluetooth state restoration but iOS suspends its timer loops; leave Hume in the foreground (the idle timer is disabled while collecting) and it resumes/re-arms automatically on return. Settings → On-iPhone collector shows the live-frame age and restart count; `Library/Application Support/Hume/collector.log` in the app container has the event log.
+- **Connected but live values go stale:** the collector re-arms the `0x28` stream after 6 s of silence, during long sweeps (20 s) and after every history sweep; check Settings → On-iPhone collector for **Live frame** age and **Restarts**, and tap **Restart collector** if the age keeps growing. A paused stream (Today → Pause live) is explicit and won't be re-armed by the watchdog. Off-wrist zeros prove the link but are not stored as readings.
 - **"Connecting…" forever:** another central is likely holding the band (vendor app or the Mac collector). Quit/stop the other central, tap **Forget saved band**, and scan again. If using the collector, check the bridge status/logs; the bridge must be running and reachable.
 - **Collector "Connection lost / bad response":** wrong/expired bearer token, URL typo/trailing whitespace, Tailscale/down bridge, or the app/bridge token mismatch. Re-enter the token (the app trims whitespace), check the bridge is running and the URL is the `https://...:8443` endpoint from the installer, and check the bridge logs for 401/403. A bridge restart can recover a stale link; the app should reconnect.
 - **Collector won't connect outside the house:** the app now saves the collector URL/token/mode and auto-connects in Collector mode. Check the URL is the Tailscale HTTPS URL (`https://camarons-mac-mini.taild40ed4.ts.net:8443`), not the LAN IP; Tailscale is connected on both the iPhone and Mac; the Mac is awake/logged in and the bridge is running; the token is current. Force-quit/reopen, select Collector, tap Connect, then test with Wi-Fi off/cellular. If the Mac rebooted or you logged out, the LaunchAgent collector starts at login; enable auto-login or use a boot LaunchDaemon. If it connects but has no live values, the band may be off-wrist/not advertising; wear it/check the bridge status.

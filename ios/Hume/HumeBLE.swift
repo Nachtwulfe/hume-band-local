@@ -133,6 +133,21 @@ struct BLEDevice: Identifiable, Equatable {
     }
 
     /// Hand the band back to another central (the Mac bridge or vendor app).
+    /// Called when the app returns to the foreground: iOS suspends Task-based
+    /// loops in the background, so re-arm and restart them on every resume.
+    func resumeCollector() {
+        guard autoScanEnabled else { return }
+        guard peripheral?.state == .connected, writeChar != nil else {
+            startCollector()
+            return
+        }
+        watchdog.noteConnected(at: Date())
+        startCollectorLoops()
+        rearmLive()
+        log("collector resumed in foreground")
+        emitStatus()
+    }
+
     func stopCollector() {
         autoScanEnabled = false
         watchdogTask?.cancel()
@@ -173,12 +188,16 @@ struct BLEDevice: Identifiable, Equatable {
     }
 
     private func tickWatchdog() {
+        let now = Date()
         let connected = peripheral?.state == .connected
-        switch watchdog.evaluate(now: Date(), connected: connected,
-                                 syncing: isSyncing, paused: livePaused) {
+        let action: LiveStreamWatchdog.Action = isSyncing
+            ? watchdog.evaluateDuringSweep(now: now, connected: connected, paused: livePaused)
+            : watchdog.evaluate(now: now, connected: connected, syncing: false, paused: livePaused)
+        switch action {
         case .none:
             break
         case .rearm:
+            log("watchdog re-arm (\(isSyncing ? "during sweep" : "silent stream"))")
             rearmLive()
         case .reconnect:
             lastCollectorError = "Live stream silent after \(watchdog.restarts) restarts; reconnecting."
@@ -195,6 +214,35 @@ struct BLEDevice: Identifiable, Equatable {
         log.insert(line, at: 0)
         if log.count > 200 { log.removeLast() }
         onLog?(log)
+        appendLogFile(line)
+    }
+
+    /// The on-iPhone collector has no server to query, so keep a small readable
+    /// log in the app container (Settings → Copy log reads the in-memory copy).
+    private lazy var logFileURL: URL = {
+        let fm = FileManager.default
+        let base = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let dir = base.appendingPathComponent("Hume", isDirectory: true)
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent("collector.log")
+    }()
+
+    private func appendLogFile(_ line: String) {
+        guard let data = (line + "\n").data(using: .utf8) else { return }
+        if let handle = try? FileHandle(forWritingTo: logFileURL) {
+            try? handle.seekToEnd()
+            try? handle.write(contentsOf: data)
+            try? handle.close()
+        } else {
+            try? data.write(to: logFileURL, options: .atomic)
+        }
+        if let attrs = try? FileManager.default.attributesOfItem(atPath: logFileURL.path),
+           let size = attrs[.size] as? Int, size > 200_000 {
+            let text = (try? String(contentsOf: logFileURL, encoding: .utf8)) ?? ""
+            let kept = text.split(separator: "\n", omittingEmptySubsequences: false).suffix(400).joined(separator: "\n")
+            try? (kept + "\n").write(to: logFileURL, atomically: true, encoding: .utf8)
+        }
     }
 
     private func set(_ state: LinkState, _ text: String, connected: Bool? = nil) {

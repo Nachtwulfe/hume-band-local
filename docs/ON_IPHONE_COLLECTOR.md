@@ -20,8 +20,10 @@ no collector URL or token.
 - **Keeps the ~2 Hz live stream alive.** The firmware stops the optical
   measurement on its own timer and whenever another opcode is issued. A
   `LiveStreamWatchdog` (pure Swift in `HumeCore`, unit-tested with compressed
-  timers) polls at `idleThreshold / 4`, re-arms `0x28` after 8 s of silence,
-  and cancels/reconnects the peripheral when repeated re-arms fail (48 s).
+  timers) polls at `idleThreshold / 4`, re-arms `0x28` after 6 s of silence
+  (the same cadence as the Mac bridge's `--live-idle`), and reconnects the
+  peripheral when repeated re-arms fail (36 s). During a history sweep it uses
+  a slower 20 s re-arm so a long sweep never leaves the collector dark.
   Last-frame time is tracked for *every* `0x28` notification, including
   off-wrist zeros and firmware rejections, separately from the last stored
   sample, so a normal no-reading gap doesn't trigger a restart.
@@ -41,6 +43,13 @@ no collector URL or token.
   the Mac bridge's `/api/status` fields (`live_frame_age_s`, `live_restarts`).
   "Restart collector" and "Sync history now" are manual overrides.
 
+- **Stays awake while collecting.** iOS suspends `Task` loops when an app is
+  backgrounded, so the collector disables the idle timer while it is active,
+  takes the finite background execution time iOS offers, and re-arms/starts its
+  loops on every foreground or CoreBluetooth state-restoration event. A small
+  `Library/Application Support/Hume/collector.log` in the app container records
+  connects, sweeps, re-arms and reconnects for diagnosis.
+
 Everything is stored in the app's own `Application Support/Hume/hume-store.json`;
 no network service is started and no data leaves the phone.
 
@@ -53,25 +62,30 @@ no network service is started and no data leaves the phone.
 3. The app connects on its own; Today shows live HR and the collector line
    (`frame … · restarts … · sweeps …`).
 4. Check Settings → On-iPhone collector for telemetry. "Streaming" means a
-   connected link with a live frame younger than 10 s.
+   connected link with a live frame younger than 10 s. Leave Hume in the
+   foreground while collecting (the idle timer is disabled so the screen won't
+   auto-lock); iOS freezes app timers in the background.
 
 Pausing live on Today sets an explicit user pause that the watchdog respects;
 resuming restarts `0x28` immediately.
 
 ## Tests
 
-`cd ios/HumeCore && swift test` — 140 tests (129 baseline + 11 new).
-`LiveStreamWatchdogTests.swift` covers the fresh-connection grace window,
+`cd ios/HumeCore && swift test` — 141 tests (129 baseline + 12 new).
+`LiveStreamWatchdogTests.swift` (12 tests) covers the fresh-connection grace window,
 re-arm throttling, off-wrist frames as link proof, no re-arm during a sweep or a
 user pause, unconditional sweep resume, persistent-silence reconnect, one-shot
 reconnect, missing frame timestamp, poll-interval scaling and the 30-minute
-sweep cadence.
+sweep cadence, and re-arming during a long history sweep.
 
 ## Limits
 
-- Background BLE keeps the link alive while the app is suspended, but iOS can
-  still terminate it under memory pressure; the free-team sideload profile also
-  expires about a week after the build. Rebuild/relaunch refreshes both.
+- **Foreground is required for uninterrupted real-time collection.** iOS
+  suspends app timers in the background; BLE state restoration plus a finite
+  background execution window keep the held link and resume the stream on app
+  resume, but a 2 Hz stream can pause while suspended. The idle timer is
+  disabled so an open Hume stays awake. The free-team sideload profile also
+  expires about a week after the build; rebuild/relaunch refreshes it.
 - The band's optical stream stops when the band is off-wrist or asleep; zero
   readings prove the link but are not stored as plausible samples.
 - Live samples are stored every 5 s with a 2000-sample ring (about 2.8 h); the

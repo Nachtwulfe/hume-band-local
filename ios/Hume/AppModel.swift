@@ -35,7 +35,10 @@ final class AppModel: ObservableObject {
     @Published var isScanning = false
     @Published var isManuallyDisconnected = false
     @Published var mode: Mode = Mode(rawValue: UserDefaults.standard.string(forKey: "humeMode") ?? "") ?? .auto {
-        didSet { UserDefaults.standard.set(mode.rawValue, forKey: "humeMode") }
+        didSet {
+            UserDefaults.standard.set(mode.rawValue, forKey: "humeMode")
+            setIdleTimer()
+        }
     }
     // Leave empty unless you run the optional Mac collector; set your bridge URL/token in Settings.
     @Published var collectorURL: String = UserDefaults.standard.string(forKey: "humeCollectorURL") ?? "" {
@@ -90,6 +93,8 @@ final class AppModel: ObservableObject {
     private var refreshTask: Task<Void, Never>?
     private var lastRefresh = Date.distantPast
     private var offWristSince: Date?
+    private var backgroundTaskID: UIBackgroundTaskIdentifier = .invalid
+    private var lifecycleObservers: [NSObjectProtocol] = []
 
     init() {
         NSSetUncaughtExceptionHandler { exception in
@@ -175,6 +180,43 @@ final class AppModel: ObservableObject {
         } else {
             ble.startCollector()
         }
+        configureLifecycle()
+    }
+
+    /// A real-time collector needs the foreground: keep the screen awake while
+    /// collecting (no auto-lock), take the finite background execution time iOS
+    /// offers, and re-arm the stream whenever the app resumes.
+    private func configureLifecycle() {
+        let nc = NotificationCenter.default
+        lifecycleObservers.append(nc.addObserver(forName: UIApplication.didEnterBackgroundNotification,
+                                                 object: nil, queue: .main) { [weak self] _ in
+            guard let self else { return }
+            self.endBackgroundTask()
+            self.backgroundTaskID = UIApplication.shared.beginBackgroundTask(withName: "hume-on-iphone-collector") { [weak self] in
+                self?.endBackgroundTask()
+            }
+        })
+        lifecycleObservers.append(nc.addObserver(forName: UIApplication.willEnterForegroundNotification,
+                                                 object: nil, queue: .main) { [weak self] _ in
+            guard let self else { return }
+            self.endBackgroundTask()
+            if self.mode != .remote { self.ble.resumeCollector() }
+        })
+        lifecycleObservers.append(nc.addObserver(forName: UIApplication.didBecomeActiveNotification,
+                                                 object: nil, queue: .main) { [weak self] _ in
+            self?.setIdleTimer()
+        })
+        setIdleTimer()
+    }
+
+    private func setIdleTimer() {
+        UIApplication.shared.isIdleTimerDisabled = (mode != .remote)
+    }
+
+    private func endBackgroundTask() {
+        guard backgroundTaskID != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(backgroundTaskID)
+        backgroundTaskID = .invalid
     }
 
     // MARK: - Connection
