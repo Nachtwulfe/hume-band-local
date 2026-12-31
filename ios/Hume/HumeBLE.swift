@@ -1,5 +1,6 @@
 import Foundation
 import CoreBluetooth
+import UIKit
 import HumeCore
 
 struct BLEDevice: Identifiable, Equatable {
@@ -77,6 +78,29 @@ struct BLEDevice: Identifiable, Equatable {
     /// Set only by the user's Pause/Resume control; the watchdog never fights it.
     private var livePaused = false
     private var lastStatusEmit = Date.distantPast
+    /// When the current peripheral entered `.connecting` (stale-cache guard).
+    private var connectingSince: Date?
+    /// Rolling finite background-execution window, renewed on every BLE event.
+    private var executionTaskID: UIBackgroundTaskIdentifier = .invalid
+
+    /// iOS suspends CoreBluetooth delegate delivery when the app is backgrounded.
+    /// Ending and re-beginning a background task on each live event keeps a
+    /// finite window open as long as the band keeps talking.
+    private func renewExecutionWindow() {
+        let app = UIApplication.shared
+        if executionTaskID != .invalid {
+            app.endBackgroundTask(executionTaskID)
+            executionTaskID = .invalid
+        }
+        executionTaskID = app.beginBackgroundTask(withName: "hume-on-iphone-collector") { [weak self] in
+            guard let self else { return }
+            if self.executionTaskID != .invalid {
+                app.endBackgroundTask(self.executionTaskID)
+                self.executionTaskID = .invalid
+            }
+            self.log("background execution window expired")
+        }
+    }
 
     override init() {
         super.init()
@@ -124,6 +148,7 @@ struct BLEDevice: Identifiable, Equatable {
             emitStatus()
             return
         }
+        startCollectorLoops()
         if let uuid = rememberedUUID,
            let peripheral = central.retrievePeripherals(withIdentifiers: [uuid]).first {
             connect(peripheral)
@@ -189,6 +214,22 @@ struct BLEDevice: Identifiable, Equatable {
 
     private func tickWatchdog() {
         let now = Date()
+        // CoreBluetooth state restoration can hand back a peripheral stuck in
+        // .connecting with no didConnect/didFailToConnect ever arriving. Cancel
+        // that cached attempt first, then rescan; a scan over a pending connect
+        // finds nothing (and a stalled notification loop can't be waited out).
+        if let stuck = peripheral, stuck.state == .connecting,
+           let since = connectingSince, now.timeIntervalSince(since) >= 20 {
+            log("connect hung >20s; canceling cached connection and rescanning")
+            connectingSince = nil
+            central?.cancelPeripheralConnection(stuck)
+            peripheral = nil
+            writeChar = nil
+            notifyChar = nil
+            emitStatus()
+            scanSoon(1.0)
+            return
+        }
         let connected = peripheral?.state == .connected
         let action: LiveStreamWatchdog.Action = isSyncing
             ? watchdog.evaluateDuringSweep(now: now, connected: connected, paused: livePaused)
@@ -290,7 +331,12 @@ struct BLEDevice: Identifiable, Equatable {
             self.onScanState?(false)
             let nearest = self.nearby.prefix(5).map { "\($0.name) \($0.rssi)" }
             self.log("scan done: \(self.found.count) Hume match(es), \(self.nearby.count) nearby; nearest: \(nearest.joined(separator: "; "))")
-            if self.state == .scanning {
+            if self.autoScanEnabled, let best = self.found.max(by: { $0.rssi < $1.rssi }),
+               best.rssi > -85, self.peripheral?.state != .connected,
+               self.peripheral?.state != .connecting {
+                self.log("collector: auto-connecting to best scan match \(best.name) (\(best.rssi) dBm)")
+                self.connect(to: best)
+            } else if self.state == .scanning {
                 self.set(.idle, self.found.isEmpty ? "No Hume band found" : "Select a band")
             }
         }
@@ -326,11 +372,17 @@ struct BLEDevice: Identifiable, Equatable {
             log("connected")
             discover(on: peripheral)
         } else if peripheral.state == .connecting {
-            // Already connecting; didConnect will continue.
+            // Already connecting; didConnect will continue. A restored cached
+            // peripheral can stay in .connecting forever without a callback,
+            // so supervise it (see tickWatchdog) instead of just waiting.
+            if connectingSince == nil { connectingSince = Date() }
+            log("connect already in progress")
+            startCollectorLoops()
             return
         } else {
             set(.connecting, "Connecting to \(peripheral.name ?? "Hume band")…")
             log("connect \(peripheral.identifier.uuidString)")
+            renewExecutionWindow()
             central.connect(peripheral)
         }
     }
@@ -587,8 +639,17 @@ struct BLEDevice: Identifiable, Equatable {
         rememberedUUID = peripheral.identifier
         log("state restored: \(peripheral.name ?? "Hume band")")
         if peripheral.state == .connected {
+            log("state restored: link held; rediscovering")
             discover(on: peripheral)
+            // iOS can restore a connected peripheral without ever delivering
+            // didConnect, so start the loops and re-arm here too.
+            resumeCollector()
         } else {
+            // A restored peripheral can be disconnected (iOS relaunched us for
+            // a Bluetooth event). Re-establish the link synchronously here;
+            // waiting for a Task/timer means the app gets suspended first.
+            log("state restored: link down; reconnecting")
+            connect(peripheral)
             collectorState = "restoring"
             emitStatus()
         }
@@ -608,6 +669,12 @@ struct BLEDevice: Identifiable, Equatable {
             if found.contains(where: { $0.id == peripheral.identifier }) { return }
             found.append(device)
             onFound?(found)
+            // The on-iPhone collector must not wait for a tap to pick a band.
+            if autoScanEnabled, RSSI.intValue > -85,
+               self.peripheral?.state != .connected, self.peripheral?.state != .connecting {
+                log("collector: auto-connect on discovery \(name) (\(RSSI.intValue) dBm)")
+                connect(to: device)
+            }
         } else if !nearby.contains(where: { $0.id == peripheral.identifier }) {
             nearby.append(device)
             if nearby.count > 40 { nearby.removeFirst(nearby.count - 40) }
@@ -618,6 +685,7 @@ struct BLEDevice: Identifiable, Equatable {
     @objc(centralManager:didConnectPeripheral:)
     func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
         self.peripheral = peripheral
+        connectingSince = nil
         set(.connecting, "Connected to \(peripheral.name ?? "Hume band"); setting up…")
         log("connected")
         discover(on: peripheral)
@@ -637,6 +705,7 @@ struct BLEDevice: Identifiable, Equatable {
         sweepTask?.cancel()
         sweepTask = nil
         watchdog.noteDisconnected()
+        connectingSince = nil
         emitStatus()
         if !manualDisconnect, autoScanEnabled {
             reconnectAttempts += 1
@@ -668,6 +737,7 @@ struct BLEDevice: Identifiable, Equatable {
     func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
         let wasRemembered = rememberedUUID == peripheral.identifier
         if wasRemembered { rememberedUUID = nil }
+        connectingSince = nil
         set(.error, "Could not connect: \(error?.localizedDescription ?? "unknown")")
         log("fail-to-connect \(error?.localizedDescription ?? "")" + (wasRemembered ? " (cleared saved device)" : ""))
         scanSoon(1.5)
@@ -698,10 +768,12 @@ struct BLEDevice: Identifiable, Equatable {
     @objc(peripheral:didDiscoverServices:error:)
     func peripheral(_ peripheral: CBPeripheral, didDiscoverServices services: [CBService]?, error: Error?) {
         if let error {
+            log("service discovery error: \(error.localizedDescription)")
             set(.error, "Service error: \(error.localizedDescription)")
             return
         }
         guard let service = services?.first(where: { $0.uuid == Self.serviceUUID }) else {
+            log("FFF0 service missing (services=\(services?.map(\.uuid.uuidString) ?? []))")
             set(.error, "Hume service not found")
             return
         }
@@ -711,6 +783,7 @@ struct BLEDevice: Identifiable, Equatable {
     @objc(peripheral:didDiscoverCharacteristicsForService:error:)
     func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
         if let error {
+            log("characteristic discovery error: \(error.localizedDescription)")
             set(.error, "Characteristic error: \(error.localizedDescription)")
             return
         }
@@ -726,6 +799,7 @@ struct BLEDevice: Identifiable, Equatable {
         peripheral.setNotifyValue(true, for: notifyCharacteristic)
         set(.connected, "Connected to \(peripheral.name ?? "Hume band")")
         log("characteristics ready; starting on-iPhone collector")
+        renewExecutionWindow()
         lastConnect = Date()
         lastCollectorError = nil
         watchdog.noteConnected(at: Date())
@@ -749,6 +823,9 @@ struct BLEDevice: Identifiable, Equatable {
             if let error { log("notify error \(error.localizedDescription)") }
             return
         }
+        // Any notification (live or history) is BLE activity: renew the finite
+        // background execution window so a sweep doesn't freeze mid-transfer.
+        renewExecutionWindow()
         // Track every 0x28 notification as proof of a live link, separately from
         // the last stored sample: off-wrist zeros and firmware rejections are
         // still frames, and conflating them makes the watchdog re-arm mid-reading.
